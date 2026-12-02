@@ -1,7 +1,19 @@
 import { ipcMain } from 'electron';
+import { execFile } from 'child_process';
+import { randomUUID } from 'node:crypto';
+import type { ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { BASE_DIR, getOverlayPath, getResourcesDir, isDev, getOverlayExecName } from '../util.js';
+import {
+    BASE_DIR,
+    getOverlayAppAsarPath,
+    getOverlayExecName,
+    getOverlayPath,
+    getOverlayResourcesPath,
+    getResourcesDir,
+    isDev,
+    OVERLAY_RESOURCES_ENV,
+} from '../util.js';
 import {
     getFrontPageState,
     getSteamGames,
@@ -15,9 +27,39 @@ import {
 import { getConfiguredYuzuGames, getYuzuGames } from './yuzu.js';
 import { getOBSConnection, getOBSScenes } from './obs.js';
 import { getSceneOCRConfig } from './ocr.js';
+import { sendOpenTexthooker, sendStopOverlay } from '../main.js';
+import { USE_IN_PROCESS_OVERLAY } from '../overlay_runtime_config.js';
+import { getWindowsSystemExecutable } from '../runtime/windows_tools.js';
+import {
+    isInProcessOverlayRunning,
+    startInProcessOverlay,
+    stopInProcessOverlay,
+    waitForInProcessOverlayShutdown,
+} from '../overlay_runtime.js';
 
 const OCR_CONFIG_DIR = path.join(BASE_DIR, 'ocr_config');
-let overlayProcess: any = null;
+let overlayProcess: ChildProcess | null = null;
+export type OverlayLaunchSource = 'manual' | 'startup' | 'auto-launcher';
+let overlayLaunchSource: OverlayLaunchSource | null = null;
+let overlayLaunchId: string | null = null;
+let overlayExitPromise: Promise<void> | null = null;
+let overlayStopRequested = false;
+let overlayShutdownTimer: NodeJS.Timeout | null = null;
+const OVERLAY_SHUTDOWN_GRACE_MS = 5000;
+const OVERLAY_SHUTDOWN_TIMEOUT_MS = 15000;
+
+export interface OverlayRuntimeState {
+    isRunning: boolean;
+    source: OverlayLaunchSource | null;
+}
+
+export function adoptStartupOverlayForAutomation(): void {
+    if (overlayLaunchSource === 'startup') overlayLaunchSource = 'auto-launcher';
+}
+
+interface StopOverlayOptions {
+    onlyIfSource?: OverlayLaunchSource;
+}
 
 export function registerFrontPageIPC() {
     // Save the front page state
@@ -89,35 +131,301 @@ export function registerFrontPageIPC() {
         await shell.openExternal(url);
     });
 
+    ipcMain.handle('openTexthooker', async () => {
+        sendOpenTexthooker();
+    });
+
     ipcMain.handle('runOverlay', async () => {
         await runOverlay();
+    });
+
+    ipcMain.handle('getOverlayStatus', () => {
+        return getOverlayRuntimeState();
     });
 }
 
 export async function runOverlay() {
-    if (overlayProcess && overlayProcess.exitCode === null) {
-        console.log('Overlay is already running.');
+    return runOverlayWithSource('manual');
+}
+
+export function getOverlayRuntimeState(): OverlayRuntimeState {
+    const isRunning = USE_IN_PROCESS_OVERLAY
+        ? isInProcessOverlayRunning()
+        : Boolean(overlayProcess && overlayProcess.exitCode === null);
+    if (!isRunning) {
+        overlayLaunchSource = null;
+    }
+    return {
+        isRunning,
+        source: overlayLaunchSource,
+    };
+}
+
+export function stopOverlay(options: StopOverlayOptions = {}): boolean {
+    if (USE_IN_PROCESS_OVERLAY) {
+        if (!isInProcessOverlayRunning()) {
+            overlayLaunchSource = null;
+            return false;
+        }
+        if (options.onlyIfSource && overlayLaunchSource !== options.onlyIfSource) {
+            return false;
+        }
+        const stopRequested = stopInProcessOverlay();
+        if (stopRequested) {
+            overlayLaunchSource = null;
+        }
+        return stopRequested;
+    }
+
+    if (!overlayProcess || overlayProcess.exitCode !== null) {
+        overlayProcess = null;
+        overlayLaunchSource = null;
+        return false;
+    }
+
+    if (options.onlyIfSource && overlayLaunchSource !== options.onlyIfSource) {
+        return false;
+    }
+
+    if (overlayStopRequested) {
+        return true;
+    }
+
+    const processHandle = overlayProcess;
+    try {
+        overlayStopRequested = true;
+        if (overlayLaunchId && sendStopOverlay(overlayLaunchId)) {
+            overlayShutdownTimer = setTimeout(() => {
+                overlayShutdownTimer = null;
+                if (overlayProcess !== processHandle || processHandle.exitCode !== null) return;
+                console.warn('Overlay did not quit gracefully; stopping its managed process tree.');
+                try {
+                    terminateOverlayProcess(processHandle);
+                } catch (error) {
+                    console.error('Failed to stop unresponsive overlay process:', error);
+                }
+            }, OVERLAY_SHUTDOWN_GRACE_MS);
+        } else {
+            terminateOverlayProcess(processHandle);
+        }
+        return true;
+    } catch (error) {
+        overlayStopRequested = false;
+        console.error('Failed to stop overlay process:', error);
+        return false;
+    }
+}
+
+export async function waitForOverlayShutdown(): Promise<void> {
+    if (USE_IN_PROCESS_OVERLAY) {
+        await waitForInProcessOverlayShutdown();
         return;
     }
-    // if (isDev) {
-    //     const { spawn } = await import('child_process');
-    //     console.log(path.join(getResourcesDir(), 'GSM_Overlay'))
-    //     const overlayDir = path.join(getResourcesDir(), 'GSM_Overlay');
-    //     if (!fs.existsSync(overlayDir)) {
-    //         console.error('Overlay directory does not exist:', overlayDir);
-    //         return;
-    //     }
-    //     overlayProcess = spawn(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'start'], { detached: false, stdio: ['ignore', 'ignore', 'ignore'], cwd: overlayDir });
-    // } else {
+    if (!overlayStopRequested || !overlayExitPromise) return;
+
+    let timeout: NodeJS.Timeout | undefined;
+    try {
+        await Promise.race([
+            overlayExitPromise,
+            new Promise<never>((_resolve, reject) => {
+                timeout = setTimeout(
+                    () => reject(new Error('Timed out waiting for overlay shutdown.')),
+                    OVERLAY_SHUTDOWN_TIMEOUT_MS
+                );
+            }),
+        ]);
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
+function terminateOverlayProcess(processHandle: ChildProcess): void {
+    if (process.platform === 'win32' && processHandle.pid) {
+        execFile(
+            getWindowsSystemExecutable('taskkill.exe'),
+            ['/PID', String(processHandle.pid), '/T', '/F'],
+            { windowsHide: true },
+            (error) => {
+                if (error && processHandle.exitCode === null && !processHandle.killed) {
+                    processHandle.kill();
+                }
+            }
+        );
+        return;
+    }
+
+    processHandle.kill();
+}
+
+function registerOverlayProcess(processHandle: ChildProcess, source: OverlayLaunchSource, launchId: string): void {
+    overlayProcess = processHandle;
+    overlayLaunchSource = source;
+    overlayLaunchId = launchId;
+    overlayStopRequested = false;
+    overlayExitPromise = new Promise<void>((resolve) => {
+        const onExit = () => {
+            if (overlayProcess === processHandle) {
+                if (overlayShutdownTimer) clearTimeout(overlayShutdownTimer);
+                overlayShutdownTimer = null;
+                overlayProcess = null;
+                overlayLaunchSource = null;
+                overlayLaunchId = null;
+                overlayStopRequested = false;
+            }
+            resolve();
+        };
+        processHandle.once('exit', onExit);
+        processHandle.once('error', (error: Error) => {
+            console.error('Overlay process error:', error);
+            onExit();
+        });
+    });
+}
+
+function spawnOverlayFromSource(overlayDir: string, launchId: string) {
+    const env = { ...process.env, GSM_OVERLAY_LAUNCH_ID: launchId };
+    if (process.platform === 'win32') {
+        return {
+            command: 'cmd.exe',
+            args: ['/d', '/s', '/c', 'npm run start'],
+            options: {
+                cwd: overlayDir,
+                detached: false,
+                stdio: 'ignore' as const,
+                env,
+            },
+        };
+    }
+
+    return {
+        command: 'npm',
+        args: ['run', 'start'],
+        options: {
+            cwd: overlayDir,
+            detached: false,
+            stdio: 'ignore' as const,
+            env,
+        },
+    };
+}
+
+function spawnSharedOverlayRuntime(spawn: typeof import('child_process').spawn, launchId: string): ChildProcess {
+    const overlayResourcesPath = getOverlayResourcesPath();
+    const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        GSM_OVERLAY_CHILD: '1',
+        GSM_OVERLAY_SHARED_RUNTIME: '1',
+        GSM_OVERLAY_LAUNCH_ID: launchId,
+        [OVERLAY_RESOURCES_ENV]: overlayResourcesPath,
+    };
+    delete env.ELECTRON_RUN_AS_NODE;
+
+    return spawn(
+        process.execPath,
+        [],
+        {
+            detached: false,
+            stdio: 'ignore',
+            env,
+        }
+    );
+}
+
+export async function runOverlayWithSource(
+    source: OverlayLaunchSource = 'manual'
+): Promise<boolean> {
+    if (USE_IN_PROCESS_OVERLAY) {
+        if (isInProcessOverlayRunning()) {
+            console.log('Overlay is already running.');
+            return true;
+        }
+        const started = await startInProcessOverlay();
+        overlayLaunchSource = started ? source : null;
+        return started;
+    }
+
+    if (overlayStopRequested) {
+        await waitForOverlayShutdown();
+    }
+
+    if (overlayProcess && overlayProcess.exitCode === null) {
+        console.log('Overlay is already running.');
+        return true;
+    }
+
+    const { spawn } = await import('child_process');
+    const launchId = randomUUID();
+
+    if (isDev) {
+        const overlayDir = path.join(getResourcesDir(), 'GSM_Overlay');
+        const overlayPackagePath = path.join(overlayDir, 'package.json');
+
+        if (!fs.existsSync(overlayPackagePath)) {
+            console.error('Overlay package.json not found at:', overlayPackagePath);
+            overlayProcess = null;
+            overlayLaunchSource = null;
+            return false;
+        }
+
+        const sourceLaunch = spawnOverlayFromSource(overlayDir, launchId);
+        let processHandle: ChildProcess;
+        try {
+            processHandle = spawn(
+                sourceLaunch.command,
+                sourceLaunch.args,
+                sourceLaunch.options
+            );
+        } catch (error) {
+            console.error('Failed to launch overlay from source:', error);
+            overlayProcess = null;
+            overlayLaunchSource = null;
+            return false;
+        }
+
+        registerOverlayProcess(processHandle, source, launchId);
+        console.log('Overlay launched successfully from source.');
+        return true;
+    }
+
+    const overlayAppAsarPath = getOverlayAppAsarPath();
+    if (fs.existsSync(overlayAppAsarPath)) {
+        try {
+            const processHandle = spawnSharedOverlayRuntime(spawn, launchId);
+            registerOverlayProcess(processHandle, source, launchId);
+            console.log('Overlay launched successfully with shared Electron runtime.');
+            return true;
+        } catch (error) {
+            console.error('Failed to launch overlay with shared Electron runtime:', error);
+            overlayProcess = null;
+            overlayLaunchSource = null;
+            return false;
+        }
+    }
+
     const overlayPath = path.join(getOverlayPath(), getOverlayExecName());
     if (fs.existsSync(overlayPath)) {
-        const { spawn } = await import('child_process');
-        overlayProcess = spawn(overlayPath, [], { detached: false, stdio: 'ignore' });
-        console.log('Overlay launched successfully.');
+        try {
+            const processHandle = spawn(overlayPath, [], {
+                detached: false,
+                stdio: 'ignore',
+                env: { ...process.env, GSM_OVERLAY_LAUNCH_ID: launchId },
+            });
+            registerOverlayProcess(processHandle, source, launchId);
+            console.log('Overlay launched successfully with legacy standalone runtime.');
+            return true;
+        } catch (error) {
+            console.error('Failed to launch overlay executable:', error);
+            overlayProcess = null;
+            overlayLaunchSource = null;
+            return false;
+        }
     } else {
+        console.error('Overlay app bundle not found at:', overlayAppAsarPath);
         console.error('Overlay executable not found at:', overlayPath);
+        overlayProcess = null;
+        overlayLaunchSource = null;
+        return false;
     }
-    // }
 }
 
 async function getAllOCRConfigs(): Promise<OCRGame[]> {

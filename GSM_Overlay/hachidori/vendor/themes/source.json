@@ -1,0 +1,12 @@
+{
+  "repository": "https://github.com/bee-san/hachidori-themes",
+  "revision": "890920edf322e6a87dcd38f3c87deb72fce2f6f9",
+  "paths": {
+    "default": "themes/default",
+    "nazeka": "themes/nazeka",
+    "plain": "themes/plain",
+    "jl": "themes/jl",
+    "bee": "themes/bee",
+    "crystal": "themes/crystal"
+  }
+}

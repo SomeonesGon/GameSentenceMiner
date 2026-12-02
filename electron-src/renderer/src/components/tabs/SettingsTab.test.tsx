@@ -1,0 +1,374 @@
+// @vitest-environment jsdom
+
+import React from "react";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { I18nProvider } from "../../i18n";
+import { SettingsTab } from "./SettingsTab";
+
+const invokeMock = vi.fn();
+const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+
+describe("SettingsTab data folder controls", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
+      .IS_REACT_ACT_ENVIRONMENT = true;
+    listeners.clear();
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(async (channel: string) => {
+      if (channel === "settings.getSettings") {
+        return {};
+      }
+      if (channel === "settings.getUpdateStatus") {
+        return null;
+      }
+      if (channel === "data.getCurrentDir") {
+        return "C:\\Data\\GameSentenceMiner";
+      }
+      if (channel === "data.getDefaultDir") {
+        return "C:\\Users\\Tester\\AppData\\Roaming\\GameSentenceMiner";
+      }
+      if (channel === "data.getPointerPath") {
+        return "C:\\Users\\Tester\\.config\\GameSentenceMiner\\data_dir.json";
+      }
+      if (channel === "data.relocate") {
+        return { success: false, canceled: true };
+      }
+      if (channel === "data.restoreDefault") {
+        return { success: false, canceled: true };
+      }
+      if (channel === "settings.selectDatabaseBackupDirectory") {
+        return { canceled: false, directory: "D:\\GSM Backups" };
+      }
+      return {};
+    });
+
+    Object.defineProperty(window, "ipcRenderer", {
+      configurable: true,
+      value: {
+        invoke: invokeMock,
+        send: vi.fn(),
+        on: (channel: string, callback: (...args: unknown[]) => void) => {
+          const callbacks = listeners.get(channel) ?? [];
+          callbacks.push(callback);
+          listeners.set(channel, callbacks);
+          return () => {
+            listeners.set(
+              channel,
+              (listeners.get(channel) ?? []).filter((entry) => entry !== callback)
+            );
+          };
+        }
+      }
+    });
+    Object.defineProperty(window, "gsmEnv", {
+      configurable: true,
+      value: { platform: "win32" }
+    });
+
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
+      .IS_REACT_ACT_ENVIRONMENT = false;
+  });
+
+  it("turns off active-game mode when startup is enabled from desktop settings", async () => {
+    const fallback = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (channel: string) => {
+      if (channel === "settings.getSettings") return { runOverlayWithActiveGame: true, runOverlayOnStartup: false };
+      return fallback(channel);
+    });
+    await act(async () => root.render(<I18nProvider><SettingsTab active /></I18nProvider>));
+    const startup = container.querySelector<HTMLInputElement>("#run-overlay-startup")!;
+    await act(async () => startup.click());
+    expect(invokeMock).toHaveBeenCalledWith("settings.saveSettings", expect.objectContaining({
+      runOverlayOnStartup: true,
+      runOverlayWithActiveGame: false,
+    }));
+  });
+
+  it("saves and restores the blanket seasonal opt out while keeping the chosen theme", async () => {
+    const fallback = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (channel: string, payload?: unknown) => {
+      if (channel === "settings.getSettings") return { seasonalEffectsDisabled: true, theme: "solarized-light" };
+      if (channel === "settings.saveSettings") return { success: true, settings: payload };
+      return fallback(channel);
+    });
+    await act(async () => root.render(<I18nProvider><SettingsTab active /></I18nProvider>));
+    const toggle = container.querySelector<HTMLInputElement>("#disable-seasonal-effects")!;
+    expect(toggle.checked).toBe(true);
+    await act(async () => toggle.click());
+    expect(invokeMock).toHaveBeenCalledWith("settings.saveSettings", expect.objectContaining({
+      seasonalEffectsDisabled: false, theme: "solarized-light",
+    }));
+    expect(toggle.checked).toBe(false);
+  });
+
+  it("opens GPU controls in their own settings section", async () => {
+    await act(async () => root.render(<I18nProvider><SettingsTab active /></I18nProvider>));
+    await act(async () => container.querySelector<HTMLButtonElement>("#settings-nav-gpu")!.click());
+    expect(container.querySelector<HTMLElement>("#settings-view-gpu")!.hidden).toBe(false);
+    expect(invokeMock).toHaveBeenCalledWith("settings.gpu", { refresh: true });
+  });
+
+  it("moves Python tools into Settings without probing Python before the section opens", async () => {
+    const openLogs = vi.fn();
+    await act(async () => root.render(<I18nProvider><SettingsTab active onRequestConsole={openLogs} /></I18nProvider>));
+    expect(invokeMock).not.toHaveBeenCalledWith("python.getPythonInfo");
+    await act(async () => container.querySelector<HTMLButtonElement>("#settings-nav-python")!.click());
+    expect(container.querySelector<HTMLElement>("#settings-view-python")!.hidden).toBe(false);
+    expect(invokeMock).toHaveBeenCalledWith("python.getPythonInfo");
+    await act(async () => Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Open logs")!.click());
+    expect(openLogs).toHaveBeenCalledOnce();
+    expect(container.querySelector("#visible-tabs-selector")!.textContent).not.toContain("Python");
+  });
+
+  it("finds dependency recovery in search and ignores the retired Python tab preference", async () => {
+    const fallback = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (channel: string) => {
+      if (channel === "settings.getSettings") return { visibleTabs: ["python", "speech", "console"] };
+      return fallback(channel);
+    });
+    await act(async () => root.render(<I18nProvider><SettingsTab active /></I18nProvider>));
+    await act(async () => container.querySelector<HTMLInputElement>("#start-console-minimized")!.click());
+    expect(invokeMock).toHaveBeenCalledWith("settings.saveSettings", expect.objectContaining({ visibleTabs: ["speech", "console"] }));
+    const search = container.querySelector<HTMLInputElement>("#settings-hub-search")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "reset dependencies");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const result = Array.from(container.querySelectorAll(".settings-directory-item")).find(item => item.querySelector("strong")?.textContent === "Python & debug")!;
+    await act(async () => result.querySelector<HTMLButtonElement>("button")!.click());
+    expect(search.value).toBe("");
+    expect(container.querySelector<HTMLElement>("#settings-view-python")!.hidden).toBe(false);
+    expect(document.activeElement?.id).toBe("settings-view-python");
+  });
+
+  it("preserves Windows Speech visibility when another desktop preference is saved", async () => {
+    const fallback = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (channel: string) => {
+      if (channel === "settings.getSettings") return { visibleTabs: ["speech", "stats"] };
+      return fallback(channel);
+    });
+    await act(async () => root.render(<I18nProvider><SettingsTab active /></I18nProvider>));
+    await act(async () => container.querySelector<HTMLInputElement>("#start-console-minimized")!.click());
+    expect(invokeMock).toHaveBeenCalledWith("settings.saveSettings", expect.objectContaining({
+      visibleTabs: ["speech", "stats"],
+    }));
+  });
+
+  it("opens and focuses a local settings section from search results", async () => {
+    await act(async () => root.render(<I18nProvider><SettingsTab active /></I18nProvider>));
+    const search = container.querySelector<HTMLInputElement>("#settings-hub-search")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "beta");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const result = Array.from(container.querySelectorAll(".settings-directory-item")).find(
+      (item) => item.querySelector("strong")?.textContent === "Updates and beta releases"
+    )!;
+    const open = result.querySelector<HTMLButtonElement>("button")!;
+    expect(open.disabled).toBe(false);
+    await act(async () => open.click());
+    expect(search.value).toBe("");
+    expect(container.querySelector<HTMLElement>("#settings-view-updates")!.hidden).toBe(false);
+    expect(document.activeElement?.id).toBe("auto-update-gsm");
+  });
+
+  it("supports keyboard navigation without discarding fields on other settings pages", async () => {
+    await act(async () => root.render(<I18nProvider><SettingsTab active /></I18nProvider>));
+    const startup = container.querySelector<HTMLInputElement>("#start-console-minimized")!;
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#settings-nav-general")!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "End", bubbles: true })
+      );
+    });
+    expect(container.querySelector<HTMLElement>("#settings-view-storage")!.hidden).toBe(false);
+    expect(document.activeElement?.id).toBe("settings-nav-storage");
+    const location = container.querySelector<HTMLElement>(".settings-data-folder-location")!;
+    expect(location.closest("details, [hidden]")).toBeNull();
+    expect(location.textContent).toContain("C:\\Users\\Tester\\.config\\GameSentenceMiner\\data_dir.json");
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#settings-nav-storage")!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Home", bubbles: true })
+      );
+    });
+    expect(container.querySelector<HTMLElement>("#settings-view-general")!.hidden).toBe(false);
+    expect(container.querySelector("#start-console-minimized")).toBe(startup);
+  });
+
+  it("shows and starts data relocation from the Settings tab", async () => {
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <SettingsTab active />
+        </I18nProvider>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain("Data Folder");
+    expect(container.textContent).toContain("Database: C:\\Data\\GameSentenceMiner\\gsm.db");
+    expect(container.textContent).toContain("C:\\Users\\Tester\\.config\\GameSentenceMiner\\data_dir.json");
+    expect(container.textContent).toContain(
+      "Current folder: C:\\Data\\GameSentenceMiner"
+    );
+    expect(container.textContent).toContain("desktop app settings, overlay settings");
+    expect(container.textContent).toContain(
+      "Chromium session/storage and Yomitan data are not copied"
+    );
+    expect(container.textContent).toContain(
+      "Original AppData folder: C:\\Users\\Tester\\AppData\\Roaming\\GameSentenceMiner"
+    );
+
+    const relocateButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Change Data Folder..."
+    );
+    expect(relocateButton).toBeDefined();
+
+    await act(async () => {
+      relocateButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith("data.relocate");
+    expect(container.textContent).toContain("Data folder change cancelled.");
+  });
+
+  it("offers a one-click return to the original AppData folder", async () => {
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <SettingsTab active />
+        </I18nProvider>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const restoreButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Use Original AppData Folder"
+    );
+    expect(restoreButton).toBeDefined();
+
+    await act(async () => {
+      restoreButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith("data.restoreDefault");
+    expect(container.textContent).toContain(
+      "Return to the original AppData folder cancelled."
+    );
+  });
+
+  it("uses the checkbox tree selection for backup and restore", async () => {
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <SettingsTab active />
+        </I18nProvider>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain("Python Settings");
+    expect(container.textContent).toContain("OBS Scenes and Config");
+    expect(container.textContent).toContain("Yomitan Data");
+
+    const checkboxFor = (label: string): HTMLInputElement | undefined =>
+      Array.from(container.querySelectorAll("label")).find((entry) =>
+        entry.textContent?.includes(label)
+      )?.querySelector("input[type=checkbox]") as HTMLInputElement | undefined;
+
+    await act(async () => {
+      checkboxFor("All")?.click();
+      checkboxFor("Database")?.click();
+    });
+
+    expect(checkboxFor("Database")?.checked).toBe(true);
+    expect(checkboxFor("Python Settings")?.checked).toBe(false);
+
+    const createButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Create Backup..."
+    );
+    await act(async () => {
+      createButton?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith("settings.createBackup", {
+      categories: ["database"]
+    });
+  });
+
+  it("keeps automatic database backups opt-in and saves a custom policy", async () => {
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <SettingsTab active />
+        </I18nProvider>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const enabled = Array.from(container.querySelectorAll("label")).find((label) =>
+      label.textContent?.includes("Enable automatic database backups")
+    )?.querySelector("input") as HTMLInputElement | undefined;
+    const retention = container.querySelector(
+      "#database-backup-count"
+    ) as HTMLInputElement;
+
+    expect(enabled?.checked).toBe(false);
+    expect(retention.value).toBe("2");
+    expect(retention.disabled).toBe(true);
+
+    await act(async () => {
+      enabled?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(retention.disabled).toBe(false);
+    expect(invokeMock).toHaveBeenCalledWith(
+      "settings.saveSettings",
+      expect.objectContaining({
+        databaseBackupEnabled: true,
+        databaseBackupRetentionCount: 2
+      })
+    );
+
+    const chooseButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Choose Folder..."
+    );
+    await act(async () => {
+      chooseButton?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith(
+      "settings.selectDatabaseBackupDirectory"
+    );
+    expect(container.textContent).toContain("D:\\GSM Backups");
+  });
+});

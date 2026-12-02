@@ -110,6 +110,42 @@
             </div>
         </div>
 
+        <!-- Trophy Cabinet Card -->
+        <div class="dashboard-card trophy-cabinet" id="trophyCabinetCard" style="margin-bottom: 30px;">
+            <div class="dashboard-card-header">
+                <h3 class="dashboard-card-title">
+                    <span class="dashboard-card-icon">🏆</span>
+                    Trophy Cabinet
+                </h3>
+                <p class="dashboard-card-subtitle" id="trophyCabinetSubtitle">Your achieved goals</p>
+            </div>
+
+            <!-- Loading state -->
+            <div class="trophy-cabinet-loading" id="trophyCabinetLoading" style="display: none;">
+                <div class="spinner"></div>
+                <span>Loading achievements...</span>
+            </div>
+
+            <!-- Empty state -->
+            <div class="trophy-cabinet-empty" id="trophyCabinetEmpty" style="display: none;">
+                <div class="trophy-empty-icon">🎯</div>
+                <p class="trophy-empty-text">No achievements yet. Keep working toward your goals!</p>
+                <p class="trophy-empty-subtext">Goals will appear here once you meet or exceed their targets.</p>
+            </div>
+
+            <!-- Error state -->
+            <div class="trophy-cabinet-error" id="trophyCabinetError" style="display: none;">
+                <div class="goal-progress-error-icon">⚠️</div>
+                <div class="goal-progress-error-message">Failed to load achievements</div>
+                <button class="retry-btn" onclick="loadTrophyCabinet()">Retry</button>
+            </div>
+
+            <!-- Trophy grid -->
+            <div class="trophy-grid" id="trophyGrid">
+                <!-- Trophy items will be dynamically inserted here -->
+            </div>
+        </div>
+
         <!-- Custom Goal Modal -->
         <div id="customGoalModal" class="modal">
             <div class="modal-content">
@@ -149,11 +185,12 @@
                                 <option value="hours_static">Reading Times (daily, no end date)</option>
                                 <option value="characters_static">Characters Read (daily, no end date)</option>
                                 <option value="cards_static">Cards Mined (daily, no end date)</option>
+                                <option value="finish_game">🏁 Finish a Game by Date</option>
                                 <option value="custom">Custom (Daily Checkbox)</option>
                             </select>
                         </div>
 
-                        <div style="margin-bottom: 15px;">
+                        <div id="goalMediaTypeContainer" style="margin-bottom: 15px;">
                             <label for="goalMediaType" style="display: block; font-weight: 600; margin-bottom: 8px; color: var(--text-primary);">
                                 Media Type
                                 <span style="color: var(--text-tertiary); font-weight: 400; font-size: 0.9em;">(filter progress by media type)</span>
@@ -171,6 +208,34 @@
                             </select>
                             <small style="color: var(--text-tertiary); font-size: 12px; margin-top: 4px; display: block;">
                                 Select "All Media Types" to track progress across all content, or choose a specific type to only count progress from that media type.
+                            </small>
+                        </div>
+
+                        <!-- Optional: tie a regular/static goal to a single game.
+                             Hidden for finish_game (always game-scoped) and for
+                             metrics that can't be game-scoped (games/custom). -->
+                        <div id="goalScopeToGameContainer" class="goal-form-field" style="display: none; margin-bottom: 15px;">
+                            <label style="display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--text-primary); cursor: pointer;">
+                                <input type="checkbox" id="goalScopeToGame" style="width: auto; margin: 0;" />
+                                <span>Track only a specific game</span>
+                            </label>
+                            <small style="color: var(--text-tertiary); font-size: 12px; margin-top: 4px; display: block;">
+                                Count progress from one game only — e.g. "read 30 minutes of this game every day" or "mine 10 cards from this game daily".
+                            </small>
+                        </div>
+
+                        <!-- Game selector: shown for game-scoped goals and "finish a game by date" -->
+                        <div id="goalGameContainer" class="goal-form-field" style="display: none; margin-bottom: 15px;">
+                            <label for="goalGameType" style="display: block; font-weight: 600; margin-bottom: 8px; color: var(--text-primary);">
+                                Game
+                                <span style="color: var(--text-tertiary); font-weight: 400; font-size: 0.9em;">(only count text for this game)</span>
+                            </label>
+                            <select id="goalGameType" name="goalGameType"
+                                style="width: 95%; padding: 10px; border: 1px solid var(--border-color); border-radius: 5px; background: var(--bg-tertiary); color: var(--text-primary); font-size: 14px;">
+                                <option value="">Loading games…</option>
+                            </select>
+                            <small id="goalGameHelp" style="color: var(--text-tertiary); font-size: 12px; margin-top: 4px; display: block;">
+                                Games are sorted by most recently read. Only this game's progress counts toward the goal. For "finish a game by date", set the target to the game's total length in characters.
                             </small>
                         </div>
 
@@ -254,21 +319,22 @@
                             </small>
                         </div>
 
-                        <div id="goalDatesContainer" class="goal-form-field" style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 15px;">
+                        <div id="goalDatesContainer" class="goal-form-field goal-date-fields">
                             <div id="goalStartDateContainer">
                                 <label for="goalStartDate" style="display: block; font-weight: 600; margin-bottom: 8px; color: var(--text-primary);">
-                                    Start Date
+                                    Start Date &amp; Time
                                 </label>
-                                <input type="date" id="goalStartDate" name="goalStartDate"
-                                    style="width: 85%; padding: 10px; border: 1px solid var(--border-color); border-radius: 5px; background: var(--bg-tertiary); color: var(--text-primary); font-size: 14px;">
+                                <input type="datetime-local" id="goalStartDate" name="goalStartDate" step="60">
+                                <button type="button" id="goalStartNow" class="goal-date-shortcut">Now</button>
                             </div>
                             <div id="goalEndDateContainer">
                                 <label for="goalEndDate" style="display: block; font-weight: 600; margin-bottom: 8px; color: var(--text-primary);">
-                                    <span id="goalEndDateLabel">End Date</span>
+                                    <span id="goalEndDateLabel">End Date &amp; Time</span>
                                 </label>
-                                <input type="date" id="goalEndDate" name="goalEndDate"
-                                    style="width: 85%; padding: 10px; border: 1px solid var(--border-color); border-radius: 5px; background: var(--bg-tertiary); color: var(--text-primary); font-size: 14px;">
+                                <input type="datetime-local" id="goalEndDate" name="goalEndDate" step="60">
+                                <button type="button" id="goalEndIn24Hours" class="goal-date-shortcut">24 hours from now</button>
                             </div>
+                            <small class="goal-date-help">Times use your local time zone. Imported daily totals count only when their whole day is included.</small>
                         </div>
 
                         <div style="margin-bottom: 15px;">
@@ -403,26 +469,6 @@
                         </div>
                         -->
                         
-                        <!-- Display Settings Section -->
-                        <div style="margin-bottom: 30px;">
-                            <h4 style="color: var(--text-primary); margin-bottom: 15px; font-size: 16px; font-weight: 600;">
-                                🎨 Display Settings
-                            </h4>
-                            
-                            <div style="margin-bottom: 15px;">
-                                <label style="display: flex; align-items: center; gap: 10px; cursor: pointer;">
-                                    <input type="checkbox" id="useRawHours" name="useRawHours"
-                                        style="width: 18px; height: 18px; cursor: pointer;">
-                                    <span style="color: var(--text-primary); font-weight: 500;">
-                                        Use raw hours instead of human-readable times
-                                    </span>
-                                </label>
-                                <small style="color: var(--text-tertiary); font-size: 12px; margin-top: 4px; display: block; margin-left: 28px;">
-                                    Show "73 hours" instead of "3 days 1 hour"
-                                </small>
-                            </div>
-                        </div>
-                        
                         <!-- Easy Days Section -->
                         <div style="margin-bottom: 30px;">
                             <h4 style="color: var(--text-primary); margin-bottom: 15px; font-size: 16px; font-weight: 600;">
@@ -511,6 +557,9 @@
     {% set config_vars = {} %}
     {% set config_object_name = 'statsConfig' %}
     {% set page_specific_js = 'goals.js' %}
+    <script>
+        window.skipInitialTimeDisplayRefresh = true;
+    </script>
     {% include 'components/js-config.html' %}
 
 </body>

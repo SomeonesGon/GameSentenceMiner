@@ -1,3 +1,51 @@
+function readSearchBootstrapState(search) {
+    const urlParams = new URLSearchParams(search);
+    return {
+        query: urlParams.get('q') || '',
+        useTokenized: urlParams.get('use_tokenized') === 'true',
+        fromDate: urlParams.get('from_date') || '',
+        toDate: urlParams.get('to_date') || '',
+    };
+}
+
+function applySearchBootstrapState(app, bootstrapState, tokenizationEnabled) {
+    if (bootstrapState.query) {
+        app.searchInput.value = bootstrapState.query;
+    }
+    if (bootstrapState.fromDate && app.fromDateFilter) {
+        app.fromDateFilter.value = bootstrapState.fromDate;
+    }
+    if (bootstrapState.toDate && app.toDateFilter) {
+        app.toDateFilter.value = bootstrapState.toDate;
+    }
+
+    if (!bootstrapState.useTokenized || !tokenizationEnabled) {
+        return;
+    }
+
+    app.useTokenized = true;
+    if (app.wordSearchToggle) {
+        app.wordSearchToggle.checked = true;
+    }
+    app.updateLastSeenSortOptions(true);
+}
+
+const MAX_SEARCH_RESULT_TEXT_LENGTH = 4000;
+
+function truncateSearchResultText(value, wasTruncated = false) {
+    const text = typeof value === 'string' ? value : String(value ?? '');
+    const truncated = wasTruncated || text.length > MAX_SEARCH_RESULT_TEXT_LENGTH;
+    return {
+        text: text.slice(0, MAX_SEARCH_RESULT_TEXT_LENGTH),
+        truncated,
+    };
+}
+
+if (typeof globalThis !== 'undefined' && globalThis.__GSM_SEARCH_TEST_HOOKS__) {
+    globalThis.__GSM_SEARCH_TEST_HOOKS__.readSearchBootstrapState = readSearchBootstrapState;
+    globalThis.__GSM_SEARCH_TEST_HOOKS__.applySearchBootstrapState = applySearchBootstrapState;
+}
+
 class SentenceSearchApp {
     constructor() {
         this.searchInput = document.getElementById('searchInput');
@@ -42,15 +90,17 @@ class SentenceSearchApp {
         this.totalResults = 0;
         this.currentUseRegex = false;
         this.isDuplicateSearch = false;
+
+        // Word Search (tokenized) toggle
+        this.wordSearchToggleGroup = document.getElementById('wordSearchToggleGroup');
+        this.wordSearchToggle = document.getElementById('wordSearchToggle');
+        this.useTokenized = false;
+
         this.initialize();
     }
 
     async initialize() {
-        const urlParams = new URLSearchParams(window.location.search);
-        const qParam = urlParams.get('q');
-        if (qParam) {
-            this.searchInput.value = qParam;
-        }
+        const bootstrapState = readSearchBootstrapState(window.location.search);
 
         if (this.pageSizeFilter) {
             this.pageSizeFilter.value = this.pageSize.toString();
@@ -60,8 +110,10 @@ class SentenceSearchApp {
 
         this.initializeEventListeners();
         await this.loadGamesList();
+        const tokenizationEnabled = await this.checkTokenizationStatus();
+        applySearchBootstrapState(this, bootstrapState, tokenizationEnabled);
 
-        if (qParam) {
+        if (bootstrapState.query || bootstrapState.fromDate || bootstrapState.toDate) {
             this.performSearch();
         }
     }
@@ -171,6 +223,59 @@ class SentenceSearchApp {
                 this.performSearch();
             });
         }
+
+        // Word Search toggle
+        if (this.wordSearchToggle) {
+            this.wordSearchToggle.addEventListener('change', () => {
+                this.useTokenized = this.wordSearchToggle.checked;
+                this.updateLastSeenSortOptions(this.useTokenized);
+                this.currentPage = 1;
+                this.performSearch();
+            });
+        }
+    }
+
+    async checkTokenizationStatus() {
+        try {
+            const response = await fetch('/api/tokenization/status');
+            const data = await response.json();
+            if (data.enabled && this.wordSearchToggleGroup) {
+                this.wordSearchToggleGroup.style.display = '';
+            }
+            return Boolean(data.enabled);
+        } catch (e) {
+            // If fetch fails, leave toggle hidden (safe default)
+            return false;
+        }
+    }
+
+    updateLastSeenSortOptions(active) {
+        if (!this.sortFilter) return;
+        if (active) {
+            // Add last seen options if they don't already exist
+            if (!this.sortFilter.querySelector('option[value="last_seen_desc"]')) {
+                const newestOpt = document.createElement('option');
+                newestOpt.value = 'last_seen_desc';
+                newestOpt.textContent = 'Last Seen (Newest)';
+                this.sortFilter.appendChild(newestOpt);
+            }
+            if (!this.sortFilter.querySelector('option[value="last_seen_asc"]')) {
+                const oldestOpt = document.createElement('option');
+                oldestOpt.value = 'last_seen_asc';
+                oldestOpt.textContent = 'Last Seen (Oldest)';
+                this.sortFilter.appendChild(oldestOpt);
+            }
+        } else {
+            // Remove last seen options and reset sort if one was selected
+            const currentValue = this.sortFilter.value;
+            const descOpt = this.sortFilter.querySelector('option[value="last_seen_desc"]');
+            const ascOpt = this.sortFilter.querySelector('option[value="last_seen_asc"]');
+            if (descOpt) descOpt.remove();
+            if (ascOpt) ascOpt.remove();
+            if (currentValue === 'last_seen_desc' || currentValue === 'last_seen_asc') {
+                this.sortFilter.value = this.sortFilter.options[0].value;
+            }
+        }
     }
 
     toggleAdvancedSearch() {
@@ -186,17 +291,46 @@ class SentenceSearchApp {
             this.toggleAdvancedBtn.innerHTML = '<span id="toggleIcon">▼</span> Show Advanced Search';
         }
     }
+
+    getSearchableGames(games) {
+        const gamesByName = new Map();
+
+        games.forEach(game => {
+            // game_names is the exact name stored on game lines.  It may be
+            // different from title_original after a metadata refresh.
+            const gameNames = Array.isArray(game.game_names) && game.game_names.length > 0
+                ? game.game_names
+                : game.line_count > 0 && game.title_original
+                    ? [game.title_original]
+                    : [];
+
+            gameNames.forEach(name => {
+                const existing = gamesByName.get(name);
+                if (!existing || (game.last_played || 0) > (existing.last_played || 0)) {
+                    gamesByName.set(name, {
+                        name,
+                        lineCount: game.line_count || 0,
+                        lastPlayed: game.last_played || 0
+                    });
+                }
+            });
+        });
+
+        return [...gamesByName.values()].sort((a, b) => b.lastPlayed - a.lastPlayed);
+    }
     
     async loadGamesList() {
         try {
-            const response = await fetch('/api/games-list');
+            const response = await fetch('/api/games-management?sort=last_played');
             const data = await response.json();
             
             if (response.ok && data.games) {
                 const gameSelect = this.gameFilter;
                 gameSelect.innerHTML = '<option value="">All Games</option>';
-                
-                data.games.forEach(game => {
+
+                const games = this.getSearchableGames(data.games);
+
+                games.forEach(game => {
                     const option = document.createElement('option');
                     option.value = game.name;
                     option.textContent = game.name;
@@ -262,6 +396,9 @@ class SentenceSearchApp {
             if (caseSensitive) {
                 params.append('case_sensitive', 'true');
             }
+            if (this.useTokenized) {
+                params.append('use_tokenized', 'true');
+            }
 
             const response = await fetch(`/api/search-sentences?${params}`);
             const data = await response.json();
@@ -322,18 +459,27 @@ class SentenceSearchApp {
 
         if (typeof result.sentence !== 'string') {
             console.warn('Unexpected sentence format:', result.sentence);
-            result.sentence = JSON.stringify(result.sentence);
         }
+
+        const sentencePreview = truncateSearchResultText(result.sentence, result.sentence_truncated);
         
-        const highlightedText = this.highlightSearchTerms(result.sentence, this.currentQuery);
+        const highlightedText = this.highlightSearchTerms(sentencePreview.text, this.currentQuery);
         
         const date = new Date(result.timestamp * 1000);
         const formattedDate = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${date.toTimeString().split(' ')[0]}`;
         
         const contentDiv = document.createElement('div');
         contentDiv.style.flex = '1';
+        const sentenceDiv = document.createElement('div');
+        sentenceDiv.className = 'result-sentence';
+        sentenceDiv.innerHTML = highlightedText;
+        if (sentencePreview.truncated) {
+            const totalLength = Number.isFinite(result.sentence_length)
+                ? result.sentence_length.toLocaleString()
+                : 'more';
+            sentenceDiv.title = `Line truncated for display (${totalLength} characters total)`;
+        }
         contentDiv.innerHTML = `
-            <div class="result-sentence">${highlightedText}</div>
             <div class="result-metadata">
                 <div class="metadata-item">
                     <span class="game-tag">${escapeHtml(result.game_name)}</span>
@@ -350,6 +496,7 @@ class SentenceSearchApp {
                 ` : ''}
             </div>
         `;
+        contentDiv.prepend(sentenceDiv);
         
         div.appendChild(checkbox);
         div.appendChild(contentDiv);
@@ -666,14 +813,14 @@ class SentenceSearchApp {
         targetGameSelect.innerHTML = '<option value="">-- Select a game --</option>';
         
         try {
-            const response = await fetch('/api/games-list');
+            const response = await fetch('/api/games-management?sort=last_played');
             const data = await response.json();
             
             if (response.ok && data.games) {
-                data.games.forEach(game => {
+                this.getSearchableGames(data.games).forEach(game => {
                     const option = document.createElement('option');
                     option.value = game.name;
-                    option.textContent = `${game.name} (${game.sentence_count.toLocaleString()} sentences)`;
+                    option.textContent = `${game.name} (${game.lineCount.toLocaleString()} sentences)`;
                     targetGameSelect.appendChild(option);
                 });
             }

@@ -1,8 +1,7 @@
-﻿import json
+import json
 import os
 import re
 import sys
-import threading
 import time
 from datetime import datetime, timedelta
 from types import ModuleType, SimpleNamespace
@@ -22,7 +21,6 @@ except ModuleNotFoundError as exc:
     from GameSentenceMiner.util import gsm_utils
 
 
-
 @pytest.fixture
 def stub_config(monkeypatch):
     config = SimpleNamespace(
@@ -40,18 +38,6 @@ def test_time_it_returns_value(monkeypatch):
 
     result = gsm_utils.time_it(_fn, 2, 3)
     assert result == 5
-
-
-def test_run_new_thread_executes():
-    done = threading.Event()
-
-    def _fn():
-        done.set()
-
-    thread = gsm_utils.run_new_thread(_fn)
-    thread.join(timeout=1)
-    assert done.is_set()
-    assert thread.daemon
 
 
 def test_get_unique_temp_file_for_game_uses_temp_dir(monkeypatch, tmp_path):
@@ -118,6 +104,18 @@ def test_combine_dialogue_empty_returns_list():
 
 def test_combine_dialogue_single_line_no_separator():
     assert gsm_utils.combine_dialogue(["plain line"]) == ["plain line"]
+
+
+def test_combine_dialogue_multiple_plain_lines_preserves_line_breaks(stub_config):
+    lines = ["first plain line", "second plain line"]
+
+    assert gsm_utils.combine_dialogue(lines) == ["first plain line|", "second plain line"]
+
+
+def test_combine_dialogue_plain_line_followed_by_character_dialogue(stub_config):
+    lines = ["plain narration", "キャラA「spoken line」"]
+
+    assert gsm_utils.combine_dialogue(lines) == ["plain narration|", "キャラA「spoken line」"]
 
 
 def test_combine_dialogue_merges_lines(stub_config):
@@ -222,7 +220,7 @@ def test_add_srt_line_writes_file(monkeypatch, tmp_path, stub_config):
 @pytest.mark.parametrize(
     "case",
     [
-                {
+        {
             "name": "single-tag",
             "original": "フィンガーズ：おい君、この<b>猛獣</b>を黙らせるか寝かしつけるかしてくれ。こんないたらまともに話もできない",
             "new": "フィンガーズ：おい君、この猛獣を黙らせるか寝かしつけるかしてくれ。こんないたらまともに話もできない",
@@ -369,7 +367,6 @@ def test_add_srt_line_writes_file(monkeypatch, tmp_path, stub_config):
     ],
     ids=lambda case: case["name"],
 )
-
 def test_preserve_html_tags(case):
     result = gsm_utils.preserve_html_tags(case["original"], case["new"])
     assert result == case["expected"]
@@ -449,7 +446,7 @@ def test_preserve_html_tags_mismatch_warns(stub_config):
     assert result == "completely unrelated"
 
 
-def test_open_audio_in_external_with_shell(monkeypatch, stub_config):
+def test_open_audio_in_external_preserves_paths_with_legacy_shell_flag(monkeypatch, stub_config):
     calls = []
 
     def fake_popen(cmd, shell=False):
@@ -457,8 +454,9 @@ def test_open_audio_in_external_with_shell(monkeypatch, stub_config):
         return None
 
     monkeypatch.setattr(gsm_utils.subprocess, "Popen", fake_popen)
-    gsm_utils.open_audio_in_external("c:/audio.mp3", shell=True)
-    assert calls[0][1] is True
+    audio_path = "c:/Audio files/%USERPROFILE% & clip.mp3"
+    gsm_utils.open_audio_in_external(audio_path, shell=True)
+    assert calls == [(["tool.exe", audio_path], False)]
 
 
 def test_wait_for_stable_file_becomes_stable(tmp_path):
@@ -506,16 +504,6 @@ def test_isascii_numbers():
 
 def test_isascii_special_chars():
     assert gsm_utils.isascii("!@#$%^&*()")
-
-
-def test_run_new_thread_returns_thread():
-    def _fn():
-        time.sleep(0.01)
-
-    thread = gsm_utils.run_new_thread(_fn)
-    assert isinstance(thread, threading.Thread)
-    assert thread.daemon
-    thread.join(timeout=1)
 
 
 def test_sanitize_filename_with_spaces():

@@ -2,6 +2,7 @@
   "python": {
     "config": {
       "app": {
+        "settings_heading": "Configuración",
         "title": "Configuración de GameSentenceMiner",
         "title_with_profile": "Configuración de GameSentenceMiner - {profile_name}"
       },
@@ -21,6 +22,19 @@
         "run_function": "Ejecutar Función"
       },
       "tabs": {
+        "session_review": {
+          "title": "Revisión tras la sesión",
+          "description": "Crea tarjetas sin interrupciones. GSM las actualiza durante la partida y guarda la repetición, el audio, las imágenes y el diálogo para editarlas al cerrar el juego. La cola se conserva tras reiniciar.",
+          "enabled": "Revisar tarjetas Anki después de la sesión",
+          "open_on_game_close": "Abrir la revisión al cerrar el juego",
+          "auto_advance": "Seleccionar la siguiente tarjeta al guardar",
+          "delete_local_after_review": "Eliminar los archivos guardados al terminar",
+          "cleanup_anki_media": "Eliminar de Anki los archivos multimedia reemplazados",
+          "seconds_suffix": " segundos",
+          "delay_seconds": "Espera tras cerrar el juego",
+          "review_now": "Revisar las tarjetas pendientes",
+          "storage_note": "Las repeticiones ocupan espacio hasta revisarlas. Cerrar la ventana conserva las tarjetas pendientes. Anki debe estar abierto para guardar cambios."
+        },
         "key_settings": {
           "title": "Configuración Clave",
           "description": "Una interfaz de configuración simplificada para una configuración rápida.",
@@ -64,16 +78,20 @@
             "tooltip": "Habilitar o deshabilitar el monitoreo del portapapeles."
           },
           "allow_both_simultaneously": {
-            "label": "Permitir Ambos Simultáneamente:",
+            "label": "Allow Both Websocket and Clipboard Simultaneously:",
             "tooltip": "Habilitar para permitir que GSM acepte entrada tanto del portapapeles como de websocket al mismo tiempo."
           },
           "merge_sequential_text": {
             "label": "Fusionar Texto Secuencial Coincidente:",
             "tooltip": "Habilitar para fusionar texto secuencial coincidente en una sola entrada. Diseñado para la función de Reconocimiento de Voz de Luna. Muy específico."
           },
+          "remove_matching_prefix_on_subsequent_lines": {
+            "label": "Eliminar Prefijo Coincidente de Líneas Posteriores:",
+            "tooltip": "Cuando una fuente envía una línea que empieza con su línea completa anterior, elimina el prefijo repetido. Útil para hooks de texto acumulativo; no fusiona líneas."
+          },
           "websocket_uri": {
             "label": "URI de WebSocket de Entrada:",
-            "tooltip": "URIs de WebSocket para fuentes de ENTRADA (Agent, Textractor, LunaTranslator, etc.). Permite valores separados por comas para múltiples fuentes. NO incluya los puertos de salida de GSM (texthooker, superposición OCR)."
+            "tooltip": "URIs de WebSocket para fuentes de ENTRADA (Agent, Textractor, LunaTranslator, etc.). Permite valores separados por comas para múltiples fuentes. NO incluya los puertos de salida de GSM (Text Feed, superposición OCR)."
           },
           "texthook_regex": {
             "label": "Regex de Reemplazo de TextHook:",
@@ -84,12 +102,13 @@
             "tooltip": "Si abrir la configuración cuando el script inicia."
           },
           "open_texthooker_on_startup": {
-            "label": "Abrir GSM Texthooker al Iniciar:",
-            "tooltip": "Si abrir la página de Texthooking cuando el script inicia."
+            "label": "Abrir GSM Text Feed al Iniciar:",
+            "tooltip": "Abrir la página del flujo de texto al iniciar GSM. Se desactiva mientras GSM se ejecuta como administrador para evitar iniciar el navegador con privilegios de administrador. Tu preferencia se conserva para los inicios normales.",
+            "disabled_admin": "Desactivado mientras GSM se ejecuta como administrador."
           },
           "texthooker_port": {
-            "label": "Puerto de GSM Texthooker:",
-            "tooltip": "Puerto para que el Texthooker se ejecute. Solo cambie si sabe lo que está haciendo."
+            "label": "Puerto de GSM Text Feed:",
+            "tooltip": "Puerto para que el Text Feed se ejecute. Solo cambie si sabe lo que está haciendo."
           },
           "current_version": {
             "label": "Versión Actual:",
@@ -190,13 +209,99 @@
             "label": "Habilitado:",
             "tooltip": "Habilitar o deshabilitar la integración con Anki."
           },
-          "update_anki": {
-            "label": "Actualizar Anki:",
-            "tooltip": "Actualizar automáticamente Anki con nuevos datos."
+          "confirmation_enabled": {
+            "label": "Activado",
+            "tooltip": "Confirma las actualizaciones de tarjetas de Anki lo antes posible o revísalas después de la sesión."
+          },
+          "confirmation_immediate": {
+            "label": "Lo antes posible",
+            "tooltip": "Confirma cada tarjeta antes de que GSM la actualice."
+          },
+          "confirmation_after_session": {
+            "label": "Después de la sesión",
+            "tooltip": "Guarda las tarjetas mientras juegas y revísalas al cerrar el juego. Omite la confirmación inmediata y su cuenta atrás."
           },
           "show_update_confirmation_dialog": {
             "label": "Mostrar Diálogo de Confirmación de Actualización:",
             "tooltip": "Mostrar un diálogo de confirmación antes de actualizar tarjetas de Anki."
+          },
+          "skip_confirmation_for_unvoiced": {
+            "label": "Omitir confirmación en líneas sin voz:",
+            "tooltip": "Advertencia: omite la confirmación cuando VAD no detecta voz. La ventana de confirmación se creó originalmente para comprobar los resultados de VAD en líneas sin voz detectada. Omitirla puede dejar pasar voz no detectada y crear tarjetas sin audio de voz."
+          },
+          "confirmation_focus_behavior": {
+            "label": "Comportamiento del foco"
+          },
+          "confirmation_always_on_top": {
+            "label": "Siempre visible:",
+            "tooltip": "Mantener el diálogo de confirmación de Anki por encima de otras ventanas mientras esté abierto."
+          },
+          "confirmation_focus_on_show": {
+            "label": "Enfocar al abrir:",
+            "tooltip": "Intentar dar el foco al diálogo de confirmación de Anki cuando se abre."
+          },
+          "confirmation_restore_focus": {
+            "label": "Devolver el foco al cerrar:",
+            "tooltip": "Devolver el foco a la ventana de destino o a la ventana que lo tenía antes al cerrar el diálogo de confirmación. Desactiva esta opción para no cambiar el foco."
+          },
+          "confirmation_audio_step": {
+            "label": "Paso de ampliación del audio:",
+            "tooltip": "Segundos añadidos con cada clic en un botón de ampliación del audio en el diálogo de confirmación."
+          },
+          "confirmation_gamepad_enabled": {
+            "label": "Controles del mando:",
+            "tooltip": "Activa las asignaciones configurables del mando para el diálogo de confirmación de Anki. Los demás controles del mando de GSM se pausan mientras el diálogo está abierto."
+          },
+          "confirmation_gamepad_bindings": {
+            "label": "Asignaciones del mando:"
+          },
+          "confirmation_gamepad_add_previous_line": {
+            "label": "Añadir línea anterior:",
+            "tooltip": "Botón que añade la línea de diálogo anterior a esta tarjeta. Por defecto, el gatillo izquierdo (LT)."
+          },
+          "confirmation_gamepad_add_next_line": {
+            "label": "Añadir línea siguiente:",
+            "tooltip": "Botón que añade la línea de diálogo siguiente a esta tarjeta. Por defecto, el gatillo derecho (RT)."
+          },
+          "confirmation_gamepad_expand_audio_start": {
+            "label": "Añadir 0,25 segundos al inicio:",
+            "tooltip": "Botón que amplía el inicio del audio en 0,25 segundos. Por defecto, el botón superior izquierdo (LB)."
+          },
+          "confirmation_gamepad_expand_audio_end": {
+            "label": "Añadir 0,25 segundos al final:",
+            "tooltip": "Botón que amplía el final del audio en 0,25 segundos. Por defecto, el botón superior derecho (RB)."
+          },
+          "confirmation_gamepad_focus_up": {
+            "label": "Mover foco hacia arriba:",
+            "tooltip": "Botón que mueve el foco al elemento anterior."
+          },
+          "confirmation_gamepad_focus_down": {
+            "label": "Mover foco hacia abajo:",
+            "tooltip": "Botón que mueve el foco al elemento siguiente."
+          },
+          "confirmation_gamepad_focus_left": {
+            "label": "Mover foco a la izquierda:",
+            "tooltip": "Botón que mueve el foco al elemento anterior."
+          },
+          "confirmation_gamepad_focus_right": {
+            "label": "Mover foco a la derecha:",
+            "tooltip": "Botón que mueve el foco al elemento siguiente."
+          },
+          "confirmation_gamepad_activate": {
+            "label": "Activar componente enfocado:",
+            "tooltip": "Botón que activa el componente enfocado y acepta una advertencia de elección de audio."
+          },
+          "confirmation_gamepad_play_audio": {
+            "label": "Reproducir fragmento de audio:",
+            "tooltip": "Botón que reproduce o pausa el fragmento de audio seleccionado. Por defecto, Y."
+          },
+          "confirmation_gamepad_confirm_with_audio": {
+            "label": "Confirmar con audio:",
+            "tooltip": "Botón que confirma la tarjeta conservando el audio."
+          },
+          "confirmation_gamepad_confirm_without_audio": {
+            "label": "Confirmar sin audio:",
+            "tooltip": "Botón que confirma la tarjeta sin audio y cancela una advertencia de elección de audio."
           },
           "url": {
             "label": "URL de Anki:",
@@ -240,7 +345,7 @@
           },
           "tags_to_check": {
             "label": "Etiquetas en las que trabajar:",
-            "tooltip": "Etiquetas Separadas por Comas, el script solo hará 1 clic en tarjetas con estas etiquetas (Se recomienda dejar vacío, o usar Perfil de Yomitan para agregar etiqueta personalizada desde la página de texthooker)"
+            "tooltip": "Etiquetas Separadas por Comas, el script solo hará 1 clic en tarjetas con estas etiquetas (Se recomienda dejar vacío, o usar Perfil de Yomitan para agregar etiqueta personalizada desde la página de Text Feed)"
           },
           "add_game_tag": {
             "label": "Agregar Juego como Etiqueta:",
@@ -265,6 +370,14 @@
           "tag_unvoiced_cards": {
             "label": "Etiquetar Tarjetas sin Audio:",
             "tooltip": "Agregar automáticamente la etiqueta 'unvoiced' a las tarjetas que no tienen audio."
+          },
+          "reuse_audio_for_same_selected_lines_different_mined_line": {
+            "label": "Misma Selección, Línea Diferente: Reutilizar Audio:",
+            "tooltip": "Al minar otra palabra de las mismas líneas seleccionadas pero desde una línea minada diferente, guardar una nueva repetición y reutilizar el audio de la tarjeta anterior. Las mismas líneas seleccionadas con la misma línea minada siguen usando la ruta de reutilización completa de medios."
+          },
+          "reuse_screenshot_for_same_selected_lines_different_mined_line": {
+            "label": "Misma Selección, Línea Diferente: Reutilizar Captura:",
+            "tooltip": "Al minar otra palabra de las mismas líneas seleccionadas pero desde una línea minada diferente, guardar una nueva repetición y reutilizar la captura de pantalla de la tarjeta anterior."
           },
           "multi_overwrites_sentence": {
             "label": "Minería de Múltiples Líneas Sobrescribe Oración:",
@@ -309,8 +422,12 @@
             "label": "Desplazamiento de Inicio:",
             "tooltip": "Desplazamiento de inicio después del recorte VAD, Solo activo si \"Recortar Inicio\" está ACTIVADO. Valores negativos = más tiempo al inicio"
           },
+          "adaptive_preroll": {
+            "label": "Limpiar pre-roll de VAD (Experimental):",
+            "tooltip": "Si un desplazamiento de inicio negativo añade audio antes de la voz detectada, omite un sonido residual aislado solo cuando existe un punto de silencio claro. Puede acortar inicios intencionalmente suaves."
+          },
           "cut_and_splice": {
-            "label": "Cortar y Empalmar Segmentos de Voz:",
+            "label": "Condensar Audio:",
             "tooltip": "Cortar Segmentos de Voz Detectados y Pegarlos de nuevo juntos. Más Relleno = Más Espacio entre líneas de voz."
           },
           "splice_padding": {
@@ -337,8 +454,8 @@
         "features": {
           "title": "Características",
           "notify_on_update": {
-            "label": "Notificar al Actualizar Tarjeta de Anki:",
-            "tooltip": "Notificar al usuario cuando GSM actualiza una tarjeta de Anki."
+            "label": "Notificar al crear o actualizar una tarjeta de Anki:",
+            "tooltip": "Notificar cuando GSM cree o actualice una tarjeta de Anki."
           },
           "open_anki_edit": {
             "label": "Abrir Nota de Anki en Vista de Edición:",
@@ -363,6 +480,31 @@
           "generate_longplay": {
             "label": "Generar Longplay:",
             "tooltip": "Generar un video longplay combinando todas las repeticiones."
+          },
+          "notifications_title": "Notificaciones de escritorio",
+          "notify_on_audio_generated": {
+            "label": "Notificar al generar audio:",
+            "tooltip": "Notificar cuando GSM termine de generar o recortar audio."
+          },
+          "notify_on_screenshot_saved": {
+            "label": "Notificar al guardar una captura:",
+            "tooltip": "Notificar cuando GSM guarde una captura en el disco."
+          },
+          "notify_on_anki_enhancement_failed": {
+            "label": "Notificar si falla la mejora de una tarjeta:",
+            "tooltip": "Notificar cuando GSM no pueda terminar de mejorar una tarjeta de Anki, incluido el audio ausente o fallido."
+          },
+          "notify_on_errors": {
+            "label": "Notificar sobre errores de GSM:",
+            "tooltip": "Notificar cuando GSM encuentre un error que requiera atención."
+          },
+          "notify_on_obs_warning": {
+            "label": "Notificar si la repetición de OBS no está disponible:",
+            "tooltip": "Notificar cuando GSM no pueda usar la memoria de repetición de OBS."
+          },
+          "notify_on_text_intake_state": {
+            "label": "Notificar al pausar o reanudar la entrada de texto:",
+            "tooltip": "Notificar cuando se pause o reanude el procesamiento del texto entrante."
           }
         },
         "screenshot": {
@@ -387,9 +529,35 @@
             "label": "Extensión:",
             "tooltip": "Extensión de archivo para el formato de captura de pantalla."
           },
+          "capture_backend": {
+            "label": "Método de Captura:",
+            "tooltip": "Método de captura de pantalla. auto usa Windows Graphics Capture (WGC) con OBS como alternativa, obs siempre usa OBS y wgc prefiere WGC."
+          },
+          "wgc_capture_fps": {
+            "label": "FPS de WGC principal:",
+            "tooltip": "Límite de fotogramas de Windows Graphics Capture en el proceso principal de GSM. OCR tiene un ajuste de FPS de captura separado."
+          },
           "animated": {
             "label": "Animado:",
-            "tooltip": "Habilitar para crear una captura de pantalla animada. Será un archivo webm codificado con AV1. Todas las configuraciones debajo de esto no son aplicables con esto ACTIVADO."
+            "tooltip": "Crear un AVIF animado con los ajustes de captura animada. Las líneas sin voz pueden usar los ajustes de imagen fija habituales."
+          },
+          "animated_target_size": {
+            "label": "Tamaño objetivo (KB):",
+            "disabled": "Desactivado",
+            "tooltip": "Tamaño aproximado del AVIF animado; 1 KB = 1.024 bytes. 0 conserva el ajuste actual. Codifica muestras del intervalo y recorte seleccionados y reduce FPS, calidad o anchura según sea necesario. Tiene prioridad sobre Adaptive compact AVIF. El muestreo tarda más y el tamaño final puede variar."
+          },
+          "animated_size_priority": {
+            "label": "Preferencia de tamaño:",
+            "tooltip": "Priorizar FPS reduce primero la calidad y la anchura. Priorizar calidad reduce primero los FPS. Equilibrado reduce los tres a la vez. Los objetivos muy pequeños pueden reducir todos los ajustes.",
+            "options": {
+              "balanced": "Equilibrado",
+              "prefer_fps": "Priorizar FPS",
+              "prefer_quality": "Priorizar calidad"
+            }
+          },
+          "animated_only_when_voice": {
+            "label": "Animar solo líneas con voz:",
+            "tooltip": "Usar una captura animada solo si se detecta voz en el audio del juego y se conserva ese audio. En caso contrario, usar una imagen fija. Requiere detección de voz; el TTS y el audio original conservado sin voz detectada no cuentan."
           },
           "ffmpeg_options": {
             "label": "Opciones de Re-codificación de FFmpeg:",
@@ -470,6 +638,32 @@
           "install_ocenaudio_button": "Instalar Ocenaudio",
           "get_anki_media_button": "Obtener Colección de Medios de Anki"
         },
+        "hotkeys": {
+          "title": "Atajos",
+          "description": "Atajos centralizados para GSM. Deja un atajo vacío para desactivarlo.",
+          "groups": {
+            "input": "Entrada",
+            "overlay": "Overlay",
+            "audio": "Audio",
+            "experimental": "Experimental"
+          },
+          "pause_text_intake": {
+            "label": "Atajo para Pausar la Entrada de Texto de GSM:",
+            "tooltip": "Pausa o reanuda temporalmente la recopilación de estadísticas de GSM. El texto recibido durante la pausa no actualiza las estadísticas en vivo, la actividad de Discord ni la base de datos. Si el reenvío de texto está activado, la creación de tarjetas y el overlay siguen funcionando. Déjalo vacío para desactivar este atajo; no tiene atajo predeterminado."
+          },
+          "mute_target_window": {
+            "label": "Atajo para Silenciar/Activar el Sonido de la Ventana Objetivo:",
+            "tooltip": "Alterna todo el audio de la ventana objetivo capturada actualmente. Es independiente de Silenciar el Juego al Minimizar, y GSM restaura el sonido de los objetivos silenciados con este atajo cuando se cierra. Déjalo vacío para desactivar este atajo; no tiene atajo predeterminado."
+          },
+          "unmute_target_window_on_focus": {
+            "checkbox": "Activar el sonido cuando la ventana objetivo recupere el foco",
+            "tooltip": "Elimina automáticamente el silencio del atajo cuando la ventana objetivo capturada vuelve a estar activa."
+          },
+          "relay_outputs_when_paused": {
+            "checkbox": "Reenviar a Text Feed/clientes de salida durante la pausa",
+            "tooltip": "Si está activado, la creación de tarjetas, el overlay, Text Feed y los clientes WebSocket de salida siguen funcionando durante la pausa de estadísticas. El texto entrante se conserva en memoria para crear tarjetas, pero no actualiza las estadísticas en vivo, la actividad de Discord ni la base de datos. Desactívalo para descartar todo el texto entrante."
+          }
+        },
         "obs": {
           "title": "OBS",
           "enabled": {
@@ -484,9 +678,17 @@
             "label": "Cerrar OBS:",
             "tooltip": "Cerrar OBS cuando GSM se cierra."
           },
+          "allow_automatic_updates": {
+            "label": "Permitir que OBS se actualice solo (Avanzado):",
+            "tooltip": "Déjelo desactivado para iniciar OBS con las actualizaciones deshabilitadas. Actívelo solo si desea que OBS administre sus propias actualizaciones fuera de GSM."
+          },
           "obs_path": {
             "label": "Ruta de OBS:",
             "tooltip": "Ruta al ejecutable de OBS. Dejar en blanco para usar la ruta predeterminada."
+          },
+          "disable_recording": {
+            "label": "Desactivar Grabación/Búfer de Repetición (Rompe Medios de Anki):",
+            "tooltip": "Desactiva por completo el búfer de repetición y la grabación de OBS en GSM. ADVERTENCIA: las funciones de medios relacionadas con Anki (grabación de audio, capturas de pantalla y clips de repetición/video) NO funcionarán mientras esto esté habilitado. También hará que Beangate se ponga muy triste."
           },
           "host": {
             "label": "Host:",
@@ -511,6 +713,14 @@
           "turn_off_replay_buffer_management": {
             "label": "Desactivar Gestión de Búfer de Repetición:",
             "tooltip": "Deshabilitar la Gestión del Búfer de Repetición de OBS. Esto es útil si desea administrar manualmente el búfer de repetición en OBS."
+          },
+          "replay_buffer_duration": {
+            "label": "Duración del Búfer de Repetición (segundos):",
+            "tooltip": "Establece la duración máxima de repetición en OBS. GSM la aplica mediante OBS WebSocket y reinicia el búfer si está activo."
+          },
+          "replay_buffer_enabled": {
+            "label": "Garantizar que el Búfer de Repetición esté Habilitado:",
+            "tooltip": "GSM comprueba el perfil activo de OBS al iniciar y habilita el búfer si es necesario. Desactivar esta opción no lo deshabilita en OBS."
           }
         },
         "profiles": {
@@ -555,13 +765,9 @@
             "label": "Campo de Almacenamiento de Oración Multi-Línea:",
             "tooltip": "Campo en Anki para almacenar temporalmente la oración multi-línea."
           },
-          "ocr_port": {
-            "label": "Puerto WebSocket de OCR:",
-            "tooltip": "Puerto para comunicación WebSocket de OCR. GSM también escuchará en este puerto"
-          },
           "texthooker_comm_port": {
-            "label": "Puerto WebSocket de Comunicación de Texthooker:",
-            "tooltip": "Puerto para comunicación WebSocket de GSM Texthooker."
+            "label": "Puerto WebSocket de Comunicación de Text Feed:",
+            "tooltip": "Puerto para comunicación WebSocket de GSM Text Feed."
           },
           "plaintext_export_port": {
             "label": "Puerto de Exportación WebSocket de Texto Plano/JL:",
@@ -574,6 +780,22 @@
           "polling_rate": {
             "label": "Tasa de Sondeo:",
             "tooltip": "Velocidad a la que Anki verificará las actualizaciones (en milisegundos)."
+          },
+          "direct_websocket_port": {
+            "label": "Puerto WebSocket directo (respaldo):",
+            "tooltip": "Puerto estable opcional para conexiones directas a /ws/texthooker, /ws/overlay y /ws/plaintext. Use 0 para el descubrimiento automático de respaldo. Debe ser distinto del puerto principal y del puerto del servidor de entrada (7276). GSM se reinicia al guardar."
+          },
+          "mute_game_on_minimize": {
+            "label": "Silenciar Juego al Minimizar:",
+            "tooltip": "En Windows, silencia el juego capturado mientras su ventana está minimizada. El silencio cuando el juego queda cubierto se controla con el ajuste de abajo."
+          },
+          "mute_game_on_background": {
+            "label": "Silenciar Juego al Quedar Cubierto:",
+            "tooltip": "En Windows, silencia el juego capturado cuando su ventana permanece completamente cubierta por otras ventanas durante el tiempo indicado abajo. Permanece silenciado hasta que vuelvas a darle el foco, aunque su ventana vuelva a verse. El silencio al minimizar se configura por separado."
+          },
+          "mute_game_on_background_delay_seconds": {
+            "label": "Retardo de Silencio en Segundo Plano (segundos):",
+            "tooltip": "Tiempo que la ventana del juego debe permanecer completamente cubierta antes de silenciarlo (0–300 segundos). Usa 0 para silenciar inmediatamente. Volver a darle el foco o descubrir la ventana antes de que termine el retardo cancela la cuenta atrás. No retrasa el silencio al minimizar."
           },
           "localhost_bind_address": {
             "label": "Dirección de Enlace de Localhost:",
@@ -626,6 +848,20 @@
             "label": "Clave API de OpenAI:",
             "tooltip": "Clave API para el proveedor de OpenAI."
           },
+          "openai_reasoning_effort": {
+            "label": "Nivel de razonamiento",
+            "tooltip": "El valor predeterminado del modelo deja que el proveedor elija. Ninguno desactiva el razonamiento. Un nivel más alto puede aumentar el tiempo de respuesta y el uso de tokens. Se aplica a los modelos principal y de respaldo; los niveles disponibles dependen del modelo.",
+            "options": {
+              "default": "Predeterminado del modelo",
+              "none": "Ninguno (desactivado)",
+              "minimal": "Mínimo",
+              "low": "Bajo",
+              "medium": "Medio",
+              "high": "Alto",
+              "xhigh": "Muy alto",
+              "max": "Máximo"
+            }
+          },
           "openai_url": {
             "label": "URL de API de OpenAI:",
             "tooltip": "URL personalizada para la API de OpenAI. Dejar en blanco para usar la predeterminada."
@@ -651,8 +887,16 @@
             "tooltip": "Prompt personalizado para procesamiento de IA."
           },
           "custom_texthooker_prompt": {
-            "label": "Prompt Personalizado de Texthooker:",
-            "tooltip": "Prompt personalizado para procesamiento de texthooker con IA."
+            "label": "Prompt Personalizado de Text Feed:",
+            "tooltip": "Prompt personalizado para procesamiento de Text Feed con IA."
+          },
+          "deepl_api_key": {
+            "label": "Clave API de DeepL:",
+            "tooltip": "Tu clave API de DeepL. Obtén una en https://www.deepl.com/pro-api"
+          },
+          "deepl_target_lang": {
+            "label": "Idioma de destino:",
+            "tooltip": "Código de idioma de destino de DeepL (ej. EN-US, JA, ZH, ES, FR, DE, IT, NL, PL, PT-PT, RU, KO)"
           }
         },
         "overlay": {
@@ -694,11 +938,48 @@
             "label": "Tamaño Mínimo de Carácter:",
             "tooltip": "Tamaño mínimo de carácter para detección OCR."
           }
+          ,
+          "use_overlay_area_config": {
+            "label": "Usar área dedicada para la superposición (Recomendado):",
+            "tooltip": "Usa una configuración de área exclusiva para la superposición en lugar de reutilizar la configuración de área OCR. Si está activado, tiene prioridad sobre las opciones del área OCR."
+          },
+          "overlay_area_selector_button": {
+            "label": "Definir área",
+            "tooltip": "Abre el selector de área dedicado de la superposición para el monitor configurado."
+          },
+          "use_ocr_area_config": {
+            "label": "Usar configuración de área OCR:",
+            "tooltip": "Al activar, usa la configuración de área OCR predefinida para las exploraciones de la superposición en lugar de intentar detectar la región automáticamente. Útil para escanear solo una región específica (por ejemplo, el área de subtítulos); ahorra procesamiento y reduce falsos positivos."
+          },
+          "ocr_area_config_include_primary_areas": {
+            "label": "Incluir áreas de texto principales:",
+            "tooltip": "Usa las áreas principales de captura OCR de la configuración de áreas. Son las regiones que antes aparecían como cuadros verdes."
+          },
+          "ocr_area_config_include_secondary_areas": {
+            "label": "Incluir áreas de texto secundarias / de menú:",
+            "tooltip": "Usa las áreas secundarias de captura OCR de la configuración de áreas. Son las regiones que antes aparecían como cuadros morados."
+          },
+          "ocr_area_config_use_exclusion_zones": {
+            "label": "Usar zonas de exclusión:",
+            "tooltip": "Aplica las zonas de exclusión de la configuración de áreas para enmascarar partes de la captura de la superposición. Son las regiones que antes aparecían como cuadros naranjas."
+          },
+          "use_ocr_result": {
+            "label": "Usar solo resultado OCR (Experimental):",
+            "tooltip": "Al activar, la superposición usa SOLO resultados OCR precomputados cuando estén disponibles. El resto de la pantalla no se puede consultar. Mutuamente exclusivo con 'Complementar con escaneo de superposición'."
+          },
+          "supplement_ocr_result_with_overlay": {
+            "label": "Complementar resultado OCR con escaneo:",
+            "tooltip": "Al activar, muestra inmediatamente los resultados OCR precomputados y luego realiza un escaneo complementario para que el resto de la pantalla también sea consultable."
+          }
         },
         "experimental": {
           "title": "Experimental"
         },
+        "tokenization": {
+          "title": "Tokenización"
+        },
         "game_pausing": {
+          "title": "Pausa del juego",
           "enabled": {
             "label": "Habilitar Pausa de Juego:",
             "tooltip": "Habilitar funciones experimentales de pausa de juego."
@@ -707,6 +988,10 @@
             "label": "Tecla Rápida de Pausa de Juego:",
             "tooltip": "Tecla rápida para pausar/reanudar el proceso de juego activo."
           },
+          "anki_confirmation_requests_pause": {
+            "label": "Pausar mientras la confirmación de Anki esté abierta:",
+            "tooltip": "Pausa el juego mientras la ventana de confirmación de Anki esté abierta. Requiere habilitar la pausa del juego. El juego se reanuda al cerrar la ventana, salvo que haya otra solicitud de pausa activa."
+          },
           "auto_resume_seconds": {
             "label": "Reanudar Automáticamente (Segundos):",
             "tooltip": "Reanudar automáticamente procesos suspendidos después de estos segundos."
@@ -714,10 +999,6 @@
           "require_game_exe_match": {
             "label": "Requerir Coincidencia de EXE de Juego:",
             "tooltip": "Solo permitir pausa cuando el exe objetivo coincide con el exe de juego detectado."
-          },
-          "allowlist": {
-            "label": "Lista de Permitidos (Nombres EXE):",
-            "tooltip": "Nombres exe separados por comas que siempre están permitidos."
           },
           "denylist": {
             "label": "Lista de Denegados (Nombres EXE):",
@@ -762,6 +1043,10 @@
           "message": "¿Está seguro de que desea eliminar el perfil '{profile_name}'?",
           "error_title": "Error",
           "error_cannot_delete_default": "No se puede eliminar el perfil Predeterminado."
+        },
+        "relate_scene": {
+          "title": "Relacionar escena",
+          "message": "¿Relacionar la escena actual '{scene}' con el perfil '{profile}'?\n\nLa escena cambiará automáticamente a este perfil y se eliminará de cualquier otro perfil."
         },
         "install_ocenaudio": {
           "title": "¿Descargar OcenAudio?",

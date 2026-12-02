@@ -1,5 +1,6 @@
 <script lang="ts">
 	import {
+		mdiAlert,
 		mdiClose,
 		mdiDatabaseSync,
 		mdiPickaxe,
@@ -16,6 +17,7 @@
 		actionHistory$,
 		adjustTimerOnAfk$,
 		afkTimer$,
+		alwaysScrollToNewest$,
 		allowNewLineDuringPause$,
 		allowPasteDuringPause$,
 		autoStartTimerDuringPause$,
@@ -25,6 +27,8 @@
 		characterMilestone$,
 		continuousReconnect$,
 		customCSS$,
+		customCSSUrl$,
+		remoteCSS$,
 		dialogOpen$,
 		displayVertical$,
 		enableAfkBlur$,
@@ -66,6 +70,7 @@
 		showSpinner$,
 		showTimer$,
 		skipResetConfirmations$,
+		syncTextFeedPauseWithGSMStats$,
 		theme$,
 		timeValue$,
 		userNotes$,
@@ -76,7 +81,12 @@
 		showScreenshotButton$,
 		showTranslateButton$,
 		showAudioButton$,
-		showGSMCheckboxes$,
+		trimAudioWithVAD$,
+		showTrimVideoButton$,
+		showSaveClipButton$,
+		trimVideoWithVAD$,
+		showMenuButton$,
+		showExpiredIcon$,
 		unblurTLTimer$,
 		settingsOpen$,
 	} from '../stores/stores';
@@ -88,14 +98,16 @@
 		type ExportedData,
 		type ExportedSettings,
 		type LineItem,
+		type SavedClip,
 		type SettingPreset,
 	} from '../types';
+	import { deduplicateLineData } from '../session-sync';
 	import { clickOutside } from '../use-click-outside';
-	import { applyCustomCSS, dummyFn, timeStringToSeconds } from '../util';
+	import { applyCustomCSS, dummyFn, getErrorMessage, timeStringToSeconds } from '../util';
 	import Icon from './Icon.svelte';
 	import Presets from './Presets.svelte';
 	import ReplacementSettings from './ReplacementSettings.svelte';
-	import { getGSMEndpoint } from '../gsm';
+	import { describeSavedClips, fetchSavedClips, getGSMEndpoint, trashSavedClips } from '../gsm';
 
 	export let selectedLineIds: string[];
 	export let settingsElement: SVGElement;
@@ -118,16 +130,80 @@
 			}
 		}
 
+		const removedLines = $lineData$;
 		$lineData$ = [];
 		selectedLineIds = [];
 		window.localStorage.removeItem('bannou-texthooker-lineData');
+		dispatch('linesRemoved', removedLines);
 
 		if (!linesOnly) {
 			$timeValue$ = 0;
 		}
 	}
 
-	const dispatch = createEventDispatcher<{ layoutChange: void; maxLinesChange: void }>();
+	function notify(message: string, isError = true) {
+		return new Promise<DialogResult>((resolve) => {
+			$openDialog$ = isError
+				? { icon: mdiClose, type: 'error', message, showCancel: false, callback: resolve }
+				: { icon: mdiHelpCircle, message, showCancel: false, callback: resolve };
+		});
+	}
+
+	async function trashClips(clips: SavedClip[]) {
+		try {
+			await trashSavedClips(clips);
+		} catch (error) {
+			await notify(`Could not move every clip to the trash: ${getErrorMessage(error)}`);
+		} finally {
+			dispatch('savedClipsChanged');
+		}
+	}
+
+	async function handleResetAllData() {
+		// GSM may not be running; the rest of the reset doesn't need it.
+		const clips = await fetchSavedClips().catch(() => []);
+		const removedLines = $lineData$;
+		const clipsNote = clips.length ? `, and ${describeSavedClips(clips)} will be moved to the trash` : '';
+		if (!(await resetAllData(clipsNote))) {
+			return;
+		}
+		if (removedLines.length) {
+			dispatch('linesRemoved', removedLines);
+		}
+		if (clips.length) {
+			await trashClips(clips);
+		}
+	}
+
+	// Saved clips are files on disk, so resetting them always asks first.
+	async function handleResetSavedClips() {
+		let clips: SavedClip[];
+		try {
+			clips = await fetchSavedClips();
+		} catch (error) {
+			return notify(`Could not load the saved clips: ${getErrorMessage(error)}`);
+		}
+		if (!clips.length) {
+			return notify('There are no saved clips.', false);
+		}
+		const { canceled } = await new Promise<DialogResult>((resolve) => {
+			$openDialog$ = {
+				icon: mdiHelpCircle,
+				message: `${describeSavedClips(clips)} will be moved to the trash.`,
+				callback: resolve,
+			};
+		});
+		if (!canceled) {
+			await trashClips(clips);
+		}
+	}
+
+	const dispatch = createEventDispatcher<{
+		layoutChange: void;
+		linesRemoved: LineItem[];
+		maxLinesChange: void;
+		savedClipsChanged: void;
+	}>();
 	const onlineFonts = [
 		OnlineFont.OFF,
 		OnlineFont.NOTO,
@@ -151,7 +227,9 @@
 
 	$: updateExternalClipboardMonitor($enableExternalClipboardMonitor$);
 
-	$: applyCustomCSS(document, $customCSS$);
+	$: loadCustomCSSUrl($customCSSUrl$);
+
+	$: applyCustomCSS(document, $customCSS$, $remoteCSS$);
 
 	$: getWebsocketPort().then((port) => {
 		// If Protocol is https, do not replace, let them do whatever
@@ -159,8 +237,8 @@
 			return;
 		}
 		const hostname = window.location.hostname;
-			if (port && $websocketUrl$ !== `ws://${hostname}:${port}`) {
-				$websocketUrl$ = `ws://${hostname}:${port}`;
+			if (port && $websocketUrl$ !== `ws://${hostname}:${port}/ws/texthooker`) {
+				$websocketUrl$ = `ws://${hostname}:${port}/ws/texthooker`;
 			}
 		});
 
@@ -204,22 +282,6 @@
 					addedNode.remove();
 				}
 			}
-		}
-	}
-
-	function updateCustomCSS(customCSS: string) {
-		const textNode = document.createTextNode(customCSS);
-
-		let styleElement = document.getElementById('user-css');
-
-		if (styleElement) {
-			styleElement.replaceChild(textNode, styleElement.firstChild);
-		} else {
-			styleElement = document.createElement('style');
-			styleElement.id = 'user-css';
-
-			styleElement.appendChild(textNode);
-			document.head.append(styleElement);
 		}
 	}
 
@@ -350,7 +412,7 @@
 						$userNotes$ = value;
 						break;
 					case 'bannou-texthooker-lineData':
-						$lineData$ = value;
+						$lineData$ = deduplicateLineData(value);
 						break;
 					case 'bannou-texthooker-actionHistory':
 						$actionHistory$ = value;
@@ -361,7 +423,7 @@
 			}
 		}
 
-		dataFileInput.value = null;
+		dataFileInput.value = '';
 	}
 
 	async function handleSettingsFileChange() {
@@ -382,7 +444,7 @@
 			}
 		}
 
-		settingsFileInput.value = null;
+		settingsFileInput.value = '';
 	}
 
 	async function handlePresetFileChange() {
@@ -408,7 +470,7 @@
 			presetComponent.updateSettingsWithPreset(data);
 		}
 
-		presetFileInput.value = null;
+		presetFileInput.value = '';
 	}
 
 	async function handlePersistenceChange(settingEnabled: boolean, message: String, storageKey: string) {
@@ -429,7 +491,27 @@
 		}
 	}
 
-	function handleCharacterMilestoneBlur(event) {
+	async function handlePauseSyncChange() {
+		if (!$syncTextFeedPauseWithGSMStats$) {
+			return;
+		}
+
+		const { canceled } = await new Promise<DialogResult>((resolve) => {
+			$openDialog$ = {
+				icon: mdiAlert,
+				type: 'warning',
+				message:
+					'Only enable this if you understand the consequences. The TextFeed play/pause control will also pause or resume GSM text intake and stats collection. Lines missed while GSM collection is paused cannot be recovered.',
+				callback: resolve,
+			};
+		});
+
+		if (canceled) {
+			$syncTextFeedPauseWithGSMStats$ = false;
+		}
+	}
+
+	function handleCharacterMilestoneBlur(event: FocusEvent) {
 		const target = event.target as HTMLInputElement;
 		const value = Number.parseInt(target.value || '0');
 
@@ -446,7 +528,7 @@
 		target.value = `${$characterMilestone$}`;
 	}
 
-	function handlePreventLastDuplicateBlur(event) {
+	function handlePreventLastDuplicateBlur(event: FocusEvent) {
 		const target = event.target as HTMLInputElement;
 		const value = Number.parseInt(target.value || '0');
 		const wasChange = value !== $preventLastDuplicate$;
@@ -501,7 +583,7 @@
 		selectedLineIds = selectedLineIds.filter((selectedLineId) => !removedIds.has(selectedLineId));
 	}
 
-	function handleMaxLinesBlur(event) {
+	function handleMaxLinesBlur(event: FocusEvent) {
 		const target = event.target as HTMLInputElement;
 		const value = Number.parseInt(target.value || '0');
 		const wasChange = value !== $maxLines$;
@@ -519,7 +601,7 @@
 		}
 	}
 
-	function handleMaxPipLinesBlur(event) {
+	function handleMaxPipLinesBlur(event: FocusEvent) {
 		const target = event.target as HTMLInputElement;
 		const value = Number.parseInt(target.value || '0');
 
@@ -607,6 +689,18 @@
 		$customCSS$ = (event.target as HTMLTextAreaElement).value;
 	}
 
+	function loadCustomCSSUrl(url: string) {
+		if (!url) {
+			$remoteCSS$ = '';
+			return;
+		}
+
+		fetch(url, { cache: 'no-cache' })
+			.then((response) => response.text())
+			.then((css) => ($remoteCSS$ = css))
+			.catch((error) => console.warn('Failed to load Custom CSS URL', error));
+	}
+
 	async function handleImport(fileInput: HTMLInputElement, message: string) {
 		if (!$skipResetConfirmations$) {
 			const { canceled } = await new Promise<DialogResult>((resolve) => {
@@ -643,7 +737,7 @@
 
 	function loadFile<T>(inputElement: HTMLInputElement) {
 		return new Promise<T | void>((resolve, reject) => {
-			const [file] = inputElement.files;
+			const file = inputElement.files?.[0];
 			const fileReader = new FileReader();
 
 			if (!file) {
@@ -657,13 +751,13 @@
 					showCancel: false,
 				};
 
-				inputElement.value = null;
+				inputElement.value = '';
 				return resolve();
 			}
 
 			fileReader.addEventListener('loadend', (event) => {
 				try {
-					const data = JSON.parse(event.target.result as string);
+					const data = JSON.parse(String(event.target?.result ?? ''));
 
 					resolve(data);
 				} catch (error) {
@@ -691,7 +785,7 @@
 </script>
 
 <svelte:head>
-	<title>{$windowTitle$ || 'Texthooker UI'}</title>
+	<title>{$windowTitle$ || 'GSM TextFeed'}</title>
 </svelte:head>
 
 {#if $settingsOpen$}
@@ -711,7 +805,7 @@
 					on:keyup={dummyFn}
 				>
 					<Icon path={mdiTimerEdit} />
-					<span class="label-text">Set Timer</span>
+					<span class="label-text">Set TextFeed Timer</span>
 				</div>
 				<div
 					role="button"
@@ -720,7 +814,7 @@
 					on:keyup={dummyFn}
 				>
 					<Icon path={mdiTimerCancel} />
-					<span class="label-text">Reset Timer</span>
+					<span class="label-text">Reset TextFeed Timer</span>
 				</div>
 				<div
 					role="button"
@@ -734,6 +828,16 @@
 				<div
 					role="button"
 					class="flex flex-col items-center hover:text-primary"
+					on:click={handleResetSavedClips}
+					on:keyup={dummyFn}
+					title="Move every saved clip to the trash"
+				>
+					<Icon path={mdiDelete} />
+					<span class="label-text">Reset Saved Clips</span>
+				</div>
+				<div
+					role="button"
+					class="flex flex-col items-center hover:text-primary"
 					on:click={() => handleReset(false)}
 					on:keyup={dummyFn}
 				>
@@ -743,7 +847,7 @@
 				<div
 					role="button"
 					class="flex flex-col items-center hover:text-primary"
-					on:click={resetAllData}
+					on:click={handleResetAllData}
 					on:keyup={dummyFn}
 				>
 					<Icon path={mdiDelete} />
@@ -921,13 +1025,13 @@
 		<input type="checkbox" class="checkbox checkbox-primary ml-2" bind:checked={$showPresetQuickSwitch$} />
 		<span class="label-text">Skip Reset Confirmations</span>
 		<input type="checkbox" class="checkbox checkbox-primary ml-2" bind:checked={$skipResetConfirmations$} />
-		<span class="label-text">Store Stats persistently</span>
+		<span class="label-text">Store TextFeed stats persistently</span>
 		<input
 			type="checkbox"
 			class="checkbox checkbox-primary ml-2"
 			bind:checked={$persistStats$}
 			on:change={() =>
-				handlePersistenceChange($persistStats$, 'Clear stored stats', 'bannou-texthooker-timeValue')}
+				handlePersistenceChange($persistStats$, 'Clear stored TextFeed stats', 'bannou-texthooker-timeValue')}
 		/>
 		<span class="label-text">Store Notes persistently</span>
 		<input
@@ -996,6 +1100,8 @@
 			bind:checked={$reverseLineOrder$}
 			on:change={() => dispatch('layoutChange')}
 		/>
+		<span class="label-text">Always scroll to newest line</span>
+		<input type="checkbox" class="checkbox checkbox-primary ml-2" bind:checked={$alwaysScrollToNewest$} />
 		<span class="label-text">Preserve Whitespace</span>
 		<input type="checkbox" class="checkbox checkbox-primary ml-2" bind:checked={$preserveWhitespace$} />
 		<span class="label-text">Remove all Whitespace</span>
@@ -1005,15 +1111,15 @@
 			bind:checked={$removeAllWhitespace$}
 			on:change={handleRemoveAllWhiteSpaceChange}
 		/>
-		<span class="label-text">Show Timer</span>
+		<span class="label-text">Show TextFeed Timer</span>
 		<input type="checkbox" class="checkbox checkbox-primary ml-2" bind:checked={$showTimer$} />
-		<span class="label-text">Show Speed</span>
+		<span class="label-text">Show TextFeed CPH</span>
 		<input type="checkbox" class="checkbox checkbox-primary ml-2" bind:checked={$showSpeed$} />
-		<span class="label-text">Show Character Count</span>
+		<span class="label-text">Show TextFeed Character Count</span>
 		<input type="checkbox" class="checkbox checkbox-primary ml-2" bind:checked={$showCharacterCount$} />
-		<span class="label-text">Show Line Count</span>
+		<span class="label-text">Show TextFeed Line Count</span>
 		<input type="checkbox" class="checkbox checkbox-primary ml-2" bind:checked={$showLineCount$} />
-		<span class="label-text">Blur Stats</span>
+		<span class="label-text">Blur TextFeed Stats</span>
 		<input type="checkbox" class="checkbox checkbox-primary ml-2" bind:checked={$blurStats$} />
 		<span class="label-text">Enable Line Animation</span>
 		<input type="checkbox" class="checkbox checkbox-primary ml-2" bind:checked={$enableLineAnimation$} />
@@ -1042,6 +1148,21 @@
 			<div class="h-1 w-full bg-gradient-to-r from-primary to-secondary rounded"></div>
 		</div>
 
+		<!-- Stats Collection Subsection -->
+		<div class="col-span-4 mt-2 mb-1 flex items-center gap-2">
+			<Icon path={mdiDatabaseSync} class="text-secondary w-5 h-5" />
+			<h3 class="font-semibold text-base tracking-wide">Stats Collection</h3>
+		</div>
+		<div class="col-span-4 grid grid-cols-4 gap-x-2 gap-y-1 mb-2">
+			<span class="label-text col-span-2">Sync TextFeed play/pause with GSM stats collection</span>
+			<input
+				type="checkbox"
+				class="checkbox checkbox-primary ml-2 col-span-2"
+				bind:checked={$syncTextFeedPauseWithGSMStats$}
+				on:change={handlePauseSyncChange}
+			/>
+		</div>
+
 		<!-- Auto Translate Subsection -->
 		<div class="col-span-4 mt-2 mb-1 flex items-center gap-2">
 			<Icon path={mdiTranslate} class="text-secondary w-5 h-5" />
@@ -1066,10 +1187,22 @@
 			/>
 		</div>
 
-		<!-- UI Customizability Subsection -->
-		<div class="col-span-4 mt-2 mb-1 flex items-center gap-2">
+		<div class="col-span-4 mt-2 mb-1">
+			<h3 class="font-semibold text-base tracking-wide">Audio &amp; Video</h3>
+		</div>
+		<div class="col-span-4 grid grid-cols-4 gap-x-2 gap-y-1 mb-2">
+			<span class="label-text col-span-2">Trim Audio With VAD</span>
+			<input type="checkbox" class="checkbox checkbox-primary ml-2 col-span-2" bind:checked={$trimAudioWithVAD$} />
+			<span class="label-text col-span-2">Trim Video With VAD</span>
+			<input type="checkbox" class="checkbox checkbox-primary ml-2 col-span-2" bind:checked={$trimVideoWithVAD$} />
+		</div>
+
+		<div class="col-span-4 mt-6 mb-2 flex items-center gap-2">
 			<Icon path={mdiWhiteBalanceSunny} class="text-accent w-5 h-5" />
-			<h3 class="font-semibold text-base tracking-wide">UI Customizability</h3>
+			<h2 class="text-lg font-bold tracking-wide">Buttons &amp; UI</h2>
+		</div>
+		<div class="col-span-4 mb-4">
+			<div class="h-1 w-full bg-gradient-to-r from-primary to-secondary rounded"></div>
 		</div>
 		<div class="col-span-4 grid grid-cols-4 gap-x-2 gap-y-1 mb-2">
 			<span class="label-text col-span-2">Show Screenshot Button</span>
@@ -1078,9 +1211,24 @@
 			<input type="checkbox" class="checkbox checkbox-primary ml-2 col-span-2" bind:checked={$showTranslateButton$} />
 			<span class="label-text col-span-2">Show Audio Button</span>
 			<input type="checkbox" class="checkbox checkbox-primary ml-2 col-span-2" bind:checked={$showAudioButton$} />
-			<span class="label-text col-span-2">Show Checkboxes</span>
-			<input type="checkbox" class="checkbox checkbox-primary ml-2 col-span-2" bind:checked={$showGSMCheckboxes$} />
+			<span class="label-text col-span-2">Show Save Cropped Replay Button</span>
+			<input type="checkbox" class="checkbox checkbox-primary ml-2 col-span-2" bind:checked={$showTrimVideoButton$} />
+			<span class="label-text col-span-2">Show Save Clip Button</span>
+			<input type="checkbox" class="checkbox checkbox-primary ml-2 col-span-2" bind:checked={$showSaveClipButton$} />
+			<label class="label-text col-span-2" for="show-menu-button">Show Menu Button</label>
+			<input id="show-menu-button" type="checkbox" class="checkbox checkbox-primary ml-2 col-span-2" bind:checked={$showMenuButton$} />
+			<label class="label-text col-span-2" for="show-expired-icon" title="Show indicators for lines outside the replay buffer or from before GSM started">Show Expired / History Icons</label>
+			<input id="show-expired-icon" type="checkbox" class="checkbox checkbox-primary ml-2 col-span-2" bind:checked={$showExpiredIcon$} />
 		</div>
+		<span class="label-text" style="grid-column: 1/5;">Custom CSS URL</span>
+		<input
+			type="url"
+			class="input input-bordered h-8 w-full"
+			style="grid-column: 1/5;"
+			placeholder="https://gist.githubusercontent.com/user/id/raw/texthooker.css"
+			value={$customCSSUrl$}
+			on:change={(event) => ($customCSSUrl$ = event.currentTarget.value)}
+		/>
 		<span class="label-text" style="grid-column: 1/5;">Custom CSS</span>
 		<textarea
 			class="p-1 min-h-[10rem] font-mono"

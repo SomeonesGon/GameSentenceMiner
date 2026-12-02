@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QFormLayout,
@@ -10,13 +13,15 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
-from GameSentenceMiner.util.config.configuration import CommonLanguages
+from GameSentenceMiner.ui.config.safety import safe_config_callback
 from GameSentenceMiner.util.config.configuration import is_beangate
+from GameSentenceMiner.util.elevation import is_windows_admin
+
 from ..binding import ValueTransform
 from ..labels import LabelColor, build_label
+from .port_widget import make_port_controls
+from .websocket_sources import WebsocketSourcesEditor
 
 if TYPE_CHECKING:
     from GameSentenceMiner.ui.config.binding import BindingManager
@@ -35,20 +40,6 @@ class FieldSpec:
     transform: ValueTransform = ValueTransform()
 
 
-def _language_to_code(text: str, fallback: str) -> str:
-    try:
-        return CommonLanguages.from_name(text.replace(" ", "_")).value
-    except Exception:
-        return fallback
-
-
-def _code_to_language(code: str, fallback: str) -> str:
-    try:
-        return CommonLanguages.from_code(code).name.replace("_", " ").title()
-    except Exception:
-        return fallback
-
-
 def _int_from_text(text: str, default: int = 0) -> int:
     try:
         return int(text or default)
@@ -58,22 +49,6 @@ def _int_from_text(text: str, default: int = 0) -> int:
 
 GENERAL_FIELDS = [
     FieldSpec(
-        ("profile", "general", "use_websocket"),
-        "general",
-        "websocket_enabled",
-        "websocket_enabled_check",
-        color=LabelColor.IMPORTANT,
-        bold=True,
-    ),
-    FieldSpec(
-        ("profile", "general", "use_clipboard"),
-        "general",
-        "clipboard_enabled",
-        "clipboard_enabled_check",
-        color=LabelColor.IMPORTANT,
-        bold=True,
-    ),
-    FieldSpec(
         ("profile", "general", "use_both_clipboard_and_websocket"),
         "general",
         "allow_both_simultaneously",
@@ -82,45 +57,25 @@ GENERAL_FIELDS = [
         bold=True,
     ),
     FieldSpec(
-        ("profile", "general", "merge_matching_sequential_text"),
+        ("profile", "general", "remove_matching_prefix_on_subsequent_lines"),
         "general",
-        "merge_sequential_text",
-        "merge_matching_sequential_text_check",
+        "remove_matching_prefix_on_subsequent_lines",
+        "remove_matching_prefix_on_subsequent_lines_check",
         color=LabelColor.ADVANCED,
         bold=True,
     ),
-    FieldSpec(("profile", "general", "websocket_uri"), "general", "websocket_uri", "websocket_uri_edit"),
-    FieldSpec(("profile", "general", "open_config_on_startup"), "general", "open_config_on_startup", "open_config_on_startup_check"),
-    FieldSpec(("profile", "general", "open_multimine_on_startup"), "general", "open_texthooker_on_startup", "open_multimine_on_startup_check"),
+    # websocket_uri is now replaced by websocket_sources editor (added manually in build_general_tab)
     FieldSpec(
-        ("profile", "general", "texthooker_port"),
+        ("profile", "general", "open_config_on_startup"),
         "general",
-        "texthooker_port",
-        "texthooker_port_edit",
-        transform=ValueTransform(to_model=lambda v: _int_from_text(v, 0), from_model=lambda v: "" if v is None else str(v)),
+        "open_config_on_startup",
+        "open_config_on_startup_check",
     ),
     FieldSpec(
-        ("profile", "advanced", "plaintext_websocket_port"),
-        "advanced",
-        "plaintext_export_port",
-        "plaintext_websocket_export_port_edit",
-        transform=ValueTransform(to_model=lambda v: _int_from_text(v, -1), from_model=lambda v: "" if v is None else str(v)),
-    ),
-    FieldSpec(
-        ("profile", "general", "native_language"),
+        ("profile", "general", "open_multimine_on_startup"),
         "general",
-        "native_language",
-        "native_language_combo",
-        transform=ValueTransform(
-            to_model=lambda v: _language_to_code(v, CommonLanguages.ENGLISH.value),
-            from_model=lambda v: _code_to_language(v, "English"),
-        ),
-    ),
-    FieldSpec(
-        ("profile", "features", "notify_on_update"),
-        "features",
-        "notify_on_update",
-        "notify_on_update_check",
+        "open_texthooker_on_startup",
+        "open_multimine_on_startup_check",
     ),
 ]
 
@@ -131,8 +86,44 @@ def build_general_tab(window: ConfigWindow, binder: BindingManager, i18n: dict) 
     layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
 
     tabs_i18n = i18n.get("tabs", {})
-    window.native_language_combo.clear()
-    window.native_language_combo.addItems(CommonLanguages.get_all_names_pretty())
+    _add_input_sources_row(window, binder, layout, tabs_i18n)
+
+    # Primary GSM public port (web + websocket).
+    layout.addRow(
+        build_label(
+            tabs_i18n,
+            "general",
+            "single_port",
+            default_tooltip="Primary port used by GSM web and websocket endpoints. Restart required after change.",
+            color=LabelColor.RECOMMENDED,
+            bold=True,
+        ),
+        make_port_controls(window.single_port_edit),
+    )
+    binder.bind(
+        ("profile", "general", "single_port"),
+        window.single_port_edit,
+        transform=ValueTransform(
+            to_model=lambda v: _int_from_text(v, 7275),
+            from_model=lambda v: "" if v is None else str(v),
+        ),
+    )
+    port_hint = QLabel("Changing this restarts GSM to rebind web/websocket listeners.")
+    port_hint.setStyleSheet("color: #d39e00; font-size: 11px;")
+    layout.addRow("", port_hint)
+
+    # Websocket sources editor (replaces the old CSV line edit)
+    window.general_websocket_sources_editor = WebsocketSourcesEditor()
+    layout.addRow(
+        build_label(
+            tabs_i18n,
+            "general",
+            "websocket_uri",
+            default_tooltip="Named websocket input sources",
+        ),
+        window.general_websocket_sources_editor,
+    )
+
     for spec in GENERAL_FIELDS:
         label = build_label(
             tabs_i18n,
@@ -144,28 +135,48 @@ def build_general_tab(window: ConfigWindow, binder: BindingManager, i18n: dict) 
         )
         layout.addRow(label, getattr(window, spec.attr))
         binder.bind(spec.path, getattr(window, spec.attr), transform=spec.transform)
-
-    features_group = window._create_group_box("Features")
-    features_layout = QFormLayout()
-    features_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-    features_layout.addRow(window._create_labeled_widget(tabs_i18n, "features", "open_anki_edit"), window.open_anki_edit_check)
-    features_layout.addRow(window._create_labeled_widget(tabs_i18n, "features", "open_anki_browser"), window.open_anki_browser_check)
-    features_layout.addRow(window._create_labeled_widget(tabs_i18n, "features", "browser_query"), window.browser_query_edit)
-    features_layout.addRow(QLabel("Generate LongPlay"), window.generate_longplay_check)
-    window.generate_longplay_check.setToolTip(
-        "Generate a LongPlay video using OBS recording, and write to a .srt file with all the text coming into gsm. RESTART REQUIRED."
-    )
-    features_group.setLayout(features_layout)
-    layout.addRow(features_group)
+        if spec.key == "open_texthooker_on_startup":
+            checkbox = window.open_multimine_on_startup_check
+            admin = is_windows_admin()
+            checkbox.setEnabled(not admin)
+            checkbox.setToolTip(label.toolTip())
+            # Preserve the bound value; elevation only disables it for this run.
+            checkbox.setText(
+                tabs_i18n.get("general", {})
+                .get(spec.key, {})
+                .get("disabled_admin", "Disabled while GSM runs as administrator.")
+                if admin
+                else ""
+            )
 
     if is_beangate:
         test_button = QPushButton(i18n.get("buttons", {}).get("run_function", "Run Function"))
-        test_button.clicked.connect(lambda: window.test_func() if window.test_func else None)
+        test_button.clicked.connect(
+            safe_config_callback(
+                lambda: window.test_func() if window.test_func else None,
+                name="general.run_test_function",
+            )
+        )
         layout.addRow(test_button)
 
     layout.addItem(QVBoxLayout().addStretch())
-    layout.addRow(window._create_reset_button(["general", "features"], window._create_general_tab))
+    layout.addRow(window._create_reset_button("general", window._create_general_tab))
     return widget
+
+
+def _add_input_sources_row(window: ConfigWindow, binder: BindingManager, layout: QFormLayout, tabs_i18n: dict) -> None:
+    binder.bind(("profile", "general", "use_websocket"), window.websocket_enabled_check)
+    binder.bind(("profile", "general", "use_clipboard"), window.clipboard_enabled_check)
+
+    input_widget = QWidget()
+    input_layout = QHBoxLayout(input_widget)
+    input_layout.setContentsMargins(0, 0, 0, 0)
+    input_layout.addWidget(build_label(tabs_i18n, "general", "websocket_enabled", color=LabelColor.RECOMMENDED))
+    input_layout.addWidget(window.websocket_enabled_check)
+    input_layout.addWidget(build_label(tabs_i18n, "general", "clipboard_enabled"))
+    input_layout.addWidget(window.clipboard_enabled_check)
+    input_layout.addStretch()
+    layout.addRow(QLabel("Input Sources:"), input_widget)
 
 
 def build_discord_tab(window: ConfigWindow, binder: BindingManager, i18n: dict) -> QWidget:
@@ -226,7 +237,13 @@ def _add_discord_settings(window: ConfigWindow, binder, layout: QFormLayout, i18
     stats_label.setToolTip("Choose which reading statistics to display on Discord")
     window.discord_show_stats_combo.clear()
     window.discord_show_stats_combo.addItems(
-        ["None", "Characters per Hour", "Total Characters", "Cards Mined", "Active Reading Time"]
+        [
+            "None",
+            "Characters per Hour",
+            "Total Characters",
+            "Cards Mined",
+            "Active Reading Time",
+        ]
     )
     discord_settings_layout.addRow(stats_label, window.discord_show_stats_combo)
     binder.bind(("master", "discord", "show_reading_stats"), window.discord_show_stats_combo)

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2023-2025  Yomitan Authors
+ * Copyright (C) 2023-2026  Yomitan Authors
  * Copyright (C) 2016-2022  Yomichan Authors
  *
  * This program is free software: you can redistribute it and/or modify
@@ -67,10 +67,11 @@ export class API {
      * @param {import('api').ApiParam<'parseText', 'scanLength'>} scanLength
      * @param {import('api').ApiParam<'parseText', 'useInternalParser'>} useInternalParser
      * @param {import('api').ApiParam<'parseText', 'useMecabParser'>} useMecabParser
+     * @param {import('api').ApiParam<'parseText', 'useAllFrequencyDictionaries'>} useAllFrequencyDictionaries
      * @returns {Promise<import('api').ApiReturn<'parseText'>>}
      */
-    parseText(text, optionsContext, scanLength, useInternalParser, useMecabParser) {
-        return this._invoke('parseText', {text, optionsContext, scanLength, useInternalParser, useMecabParser});
+    parseText(text, optionsContext, scanLength, useInternalParser, useMecabParser, useAllFrequencyDictionaries) {
+        return this._invoke('parseText', {text, optionsContext, scanLength, useInternalParser, useMecabParser, useAllFrequencyDictionaries});
     }
 
     /**
@@ -355,6 +356,16 @@ export class API {
     }
 
     /**
+     * Invokes an internal Yomitan API action through the GSM overlay bridge.
+     * @param {string} action
+     * @param {unknown} body
+     * @returns {Promise<{data: unknown, responseStatusCode: number}>}
+     */
+    gsmYomitanApiInvoke(action, body) {
+        return this._invoke('gsmYomitanApiInvoke', {action, body});
+    }
+
+    /**
      * @param {import('api').ApiParam<'isTextLookupWorthy', 'text'>} text
      * @param {import('api').ApiParam<'isTextLookupWorthy', 'language'>} language
      * @returns {Promise<import('api').ApiReturn<'isTextLookupWorthy'>>}
@@ -432,6 +443,14 @@ export class API {
      */
     forceSync() {
         return this._invoke('forceSync', void 0);
+    }
+
+    /**
+     * @param {string} url
+     * @returns {Promise<{data: string, contentType: string}|null>}
+     */
+    fetchLocalAudioData(url) {
+        return this._invoke('fetchLocalAudioData', {url});
     }
 
     // Utilities

@@ -1,72 +1,275 @@
 <script lang="ts">
-	import { mdiTrophy, mdiClockOutline, mdiCheck, mdiHistory } from '@mdi/js';
+	import {
+		mdiClockOutline,
+		mdiCameraOutline,
+		mdiContentSave,
+		mdiContentSaveCheck,
+		mdiCreationOutline,
+		mdiHistory,
+		mdiDotsHorizontal,
+		mdiMovieOutline,
+		mdiPlay,
+		mdiStop,
+		mdiTrophy,
+		mdiTranslate,
+	} from '@mdi/js';
 	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import {
+		alwaysScrollToNewest$,
 		displayVertical$,
 		enableLineAnimation$,
 		preserveWhitespace$,
 		reverseLineOrder$,
 		lineIDs$,
-		newLine$,
 		lineData$,
 		autoTranslateLines$,
 		blurAutoTranslatedLines$,
 		milestoneLines$,
 		timedOutIDs$,
 		unblurTLTimer$,
-		showGSMCheckboxes$,
+		showMenuButton$,
+		showExpiredIcon$,
 		showScreenshotButton$,
 		showAudioButton$,
+		showTrimVideoButton$,
+		showSaveClipButton$,
 		showTranslateButton$,
 		settingsOpen$,
 	} from '../stores/stores';
 	import type { LineItem, LineItemEditEvent } from '../types';
-	import { dummyFn, newLineCharacter, updateScroll } from '../util';
+	import {
+		dummyFn,
+		getAutoScrollStick,
+		isScrolledToEnd,
+		shouldAutoScroll,
+		updateScroll,
+	} from '../util';
 	import Icon from './Icon.svelte';
-	import { getGSMEndpoint } from '../gsm';
+	import AIHelp from './AIHelp.svelte';
+	import { formatMegabytes, getGSMEndpoint } from '../gsm';
+	import type { MiningClickDetail, MiningStartDetail } from '../mining-selection';
 
 	export let line: LineItem;
 	export let index: number;
 	export let isLast: boolean;
-	export let pipWindow: Window = undefined;
+	export let pipWindow: Window | undefined = undefined;
+	export let audioLineId = '';
+	export let audioIsPlaying = false;
+	export let audioPendingLineId = '';
+	export let isSavingClip = false;
+	export let isClipSaved = false;
+	export let clipSizeBytes: number | undefined = undefined;
+	export let miningSelected = false;
 
 	export function deselect() {
 		isSelected = false;
 	}
 
 	export function getIdIfSelected(range: Range) {
-		return isSelected || range.intersectsNode(paragraph) ? line.id : undefined;
+		return isSelected || (paragraph && range.intersectsNode(paragraph)) ? line.id : undefined;
 	}
 
-	const dispatch = createEventDispatcher<{ deselected: string; selected: string; edit: LineItemEditEvent }>();
+	const dispatch = createEventDispatcher<{
+		deselected: string;
+		selected: string;
+		edit: LineItemEditEvent;
+		audioToggle: { lineId: string; text: string };
+		videoTrim: { lineId: string; text: string };
+		saveClip: { lineId: string };
+		deleteClip: { lineId: string };
+		openClipFolder: { lineId: string };
+		miningStart: MiningStartDetail;
+		miningToggle: { id: string; checked: boolean; shiftKey: boolean };
+		miningClick: MiningClickDetail;
+	}>();
 
 	let paragraph: HTMLElement;
 	let originalText = '';
+	let previousLineText = line.text;
+	let componentMounted = false;
+	let lineTextMounted = false;
+	let autoTranslationRevision = -1;
+	let translatedSourceText = line.translation ? line.text.trim() : null;
+	const pendingTranslations = new Set<string>();
 	let isSelected = false;
 	let isEditable = false;
+	// One popover for the line's menus: the ☰ actions, or the saved clip's own menu.
+	let openMenu: 'actions' | 'clip' | null = null;
+	let menuAnchor: HTMLElement | undefined;
+	let aiHelpOpen = false;
+	let actionsMenuButton: HTMLButtonElement;
+	let actionsMenuPopover: HTMLElement;
+	let actionsMenuStyle = 'visibility: hidden;';
+	let aiError = '';
+	let isTranslating = false;
+	$: actionsMenuOpen = openMenu === 'actions';
+	$: if (!$showMenuButton$ && openMenu === 'actions') closeActionsMenu();
+	$: isAudioLine = audioLineId === line.id;
+	$: isAudioPending = audioPendingLineId === line.id;
+	$: audioButtonTitle = isAudioPending ? 'Preparing audio...' : isAudioLine && audioIsPlaying ? 'Stop audio' : 'Play audio';
+	$: isActiveGSMLine = line.gsmStatus === 'active' || (!line.gsmStatus && $lineIDs$?.includes(line.id));
+	$: isTimedOutGSMLine = line.gsmStatus === 'timed_out' || (!line.gsmStatus && $timedOutIDs$.includes(line.id));
+	$: clipSizeLabel = clipSizeBytes ? formatMegabytes(clipSizeBytes) : '';
+	$: canAskAI = !!line.id && (isActiveGSMLine || isTimedOutGSMLine || isClipSaved || line.gsmStatus === 'external');
 
 	$: isVerticalDisplay = !pipWindow && $displayVertical$;
+	$: if (line.text !== previousLineText) {
+		if (translatedSourceText !== null && line.text.trim() !== translatedSourceText) {
+			line.translation = undefined;
+			line.blurTranslation = false;
+			translatedSourceText = null;
+		}
+		previousLineText = line.text;
+		void followUpdatedLineText();
+	}
+	$: if (
+		componentMounted &&
+		line.recordState === 'frozen' &&
+		!line.sessionBackfill &&
+		$autoTranslateLines$ &&
+		Number(line.revision ?? 0) > autoTranslationRevision
+	) {
+		autoTranslationRevision = Number(line.revision ?? 0);
+		handleAction(line.id, 'TL', $blurAutoTranslatedLines$, true);
+	}
 
 	onMount(() => {
-		if (isLast) {
+		componentMounted = true;
+		void revealLineText();
+	});
+
+	onDestroy(() => {
+		componentMounted = false;
+		document.removeEventListener('click', clickOutsideHandler, false);
+		removeActionsMenuListeners();
+		dispatch('edit', { inEdit: false });
+	});
+
+	async function revealLineText() {
+		// Svelte 5 builds each line off-DOM before inserting its wrapper. Reveal the
+		// text after attachment so extension MutationObservers receive a connected
+		// child-list mutation, matching the insertion behavior of the legacy build.
+		await tick();
+		if (!componentMounted) {
+			return;
+		}
+		lineTextMounted = true;
+		await tick();
+		if (!componentMounted || !isLast) {
+			return;
+		}
+
+		// Keep the reader's position unless continuous following is enabled.
+		if (shouldAutoScroll($alwaysScrollToNewest$, getAutoScrollStick(!!pipWindow))) {
 			updateScroll(
 				pipWindow || window,
-				paragraph.parentElement.parentElement,
+				paragraph.closest<HTMLElement>('.textline2')?.parentElement ?? null,
 				$reverseLineOrder$,
 				isVerticalDisplay,
 				$enableLineAnimation$ ? 'smooth' : 'auto',
 			);
-			if ($lineIDs$ && $lineIDs$.includes(line.id) && $autoTranslateLines$) {
-				buttonClick(line.id, 'TL', $blurAutoTranslatedLines$, isLast);
-			}
 		}
-	});
+		if (isActiveGSMLine && !line.recordState && !line.sessionBackfill && $autoTranslateLines$) {
+			handleAction(line.id, 'TL', $blurAutoTranslatedLines$, true);
+		}
+	}
 
-	onDestroy(() => {
-		document.removeEventListener('click', clickOutsideHandler, false);
-		dispatch('edit', { inEdit: false });
-	});
+	async function followUpdatedLineText() {
+		if (!lineTextMounted || !isLast || !paragraph) {
+			return;
+		}
+		// Revisions reuse this component, so onMount cannot follow growing speech
+		// transcripts. Capture the reader's position before the keyed text rerenders.
+		const view = pipWindow || window;
+		const container = paragraph.closest<HTMLElement>('.textline2')?.parentElement ?? null;
+		if (
+			!shouldAutoScroll(
+				$alwaysScrollToNewest$,
+				isScrolledToEnd(view, container, $reverseLineOrder$, isVerticalDisplay),
+			)
+		) {
+			return;
+		}
+		await tick();
+		if (!componentMounted || !isLast) {
+			return;
+		}
+		updateScroll(view, container, $reverseLineOrder$, isVerticalDisplay, $enableLineAnimation$ ? 'smooth' : 'auto');
+	}
+
+	function getActionsWindow() {
+		return pipWindow || window;
+	}
+
+	function getActionsDocument() {
+		return getActionsWindow().document;
+	}
+
+	function removeActionsMenuListeners() {
+		getActionsDocument().removeEventListener('click', actionsMenuClickOutsideHandler, false);
+		getActionsDocument().removeEventListener('keydown', actionsMenuKeyHandler, false);
+		getActionsWindow().removeEventListener('resize', closeActionsMenu, false);
+		getActionsDocument().removeEventListener('scroll', closeActionsMenu, true);
+	}
+
+	function closeActionsMenu() {
+		openMenu = null;
+		actionsMenuStyle = 'visibility: hidden;';
+		removeActionsMenuListeners();
+	}
+
+	function positionActionsMenu() {
+		if (!menuAnchor || !actionsMenuPopover) {
+			return;
+		}
+
+		const view = getActionsWindow();
+		const buttonRect = menuAnchor.getBoundingClientRect();
+		const menuRect = actionsMenuPopover.getBoundingClientRect();
+		const viewportGap = 8;
+		const menuGap = 5;
+		const maxLeft = Math.max(viewportGap, view.innerWidth - menuRect.width - viewportGap);
+		const left = Math.min(maxLeft, Math.max(viewportGap, buttonRect.right - menuRect.width));
+		const fitsBelow = buttonRect.bottom + menuGap + menuRect.height <= view.innerHeight - viewportGap;
+		const top = fitsBelow
+			? buttonRect.bottom + menuGap
+			: Math.max(viewportGap, buttonRect.top - menuGap - menuRect.height);
+
+		actionsMenuStyle = `left: ${Math.round(left)}px; top: ${Math.round(top)}px; visibility: visible;`;
+	}
+
+	function toggleMenu(event: MouseEvent, menu: 'actions' | 'clip') {
+		event.stopPropagation();
+		const wasOpen = openMenu === menu;
+		closeActionsMenu();
+		if (wasOpen) {
+			return;
+		}
+
+		openMenu = menu;
+		menuAnchor = event.currentTarget as HTMLElement;
+		tick().then(() => {
+			positionActionsMenu();
+			getActionsDocument().addEventListener('click', actionsMenuClickOutsideHandler, false);
+			getActionsDocument().addEventListener('keydown', actionsMenuKeyHandler, false);
+			getActionsWindow().addEventListener('resize', closeActionsMenu, false);
+			getActionsDocument().addEventListener('scroll', closeActionsMenu, true);
+		});
+	}
+
+	function actionsMenuClickOutsideHandler(event: MouseEvent) {
+		const target = event.target as Node;
+		if (!actionsMenuPopover?.contains(target) && !menuAnchor?.contains(target)) {
+			closeActionsMenu();
+		}
+	}
+
+	function actionsMenuKeyHandler(event: KeyboardEvent) {
+		if (event.key === 'Escape') {
+			closeActionsMenu();
+		}
+	}
 
 	function handleDblClick(event: MouseEvent) {
 		if (pipWindow) {
@@ -84,7 +287,7 @@
 				dispatch('selected', line.id);
 			}
 		} else {
-			originalText = paragraph.innerText;
+			originalText = line.text;
 			isEditable = true;
 
 			dispatch('edit', { inEdit: true });
@@ -106,47 +309,157 @@
 
 			dispatch('edit', {
 				inEdit: false,
-				data: { originalText, newText: paragraph.innerText, lineIndex: index, line },
+				data: { originalText, newText: paragraph.innerText ?? paragraph.textContent ?? '', lineIndex: index, line },
 			});
 		}
 	}
 
-	async function toggleCheckbox(id: string) {
+	function toggleMiningFromKeyboard(event: KeyboardEvent) {
+		if (event.target !== event.currentTarget || !isActiveGSMLine || isEditable || $settingsOpen$
+			|| event.repeat || event.ctrlKey || event.metaKey || event.altKey
+			|| (event.key !== ' ' && event.key !== 'Enter')) return;
+		event.preventDefault();
+		dispatch('miningToggle', { id: line.id, checked: !miningSelected, shiftKey: event.shiftKey });
+	}
+
+	function isRowMiningTarget(event: MouseEvent) {
+		const target = event.target as Element | null;
+		return isActiveGSMLine && !isEditable && !$settingsOpen$ && !event.defaultPrevented
+			&& !event.ctrlKey && !event.metaKey && !event.altKey
+			&& !target?.closest('button, a, input, select, textarea, iframe, [contenteditable="true"], .line-actions-container');
+	}
+
+	function startRowMining(event: PointerEvent) {
+		// Keep touch drags available for scrolling the feed.
+		if (event.button !== 0 || event.pointerType === 'touch' || !isRowMiningTarget(event)) return;
+		if (event.shiftKey) event.preventDefault();
+		dispatch('miningStart', { id: line.id, checked: !miningSelected, event });
+	}
+
+	function clickRowMining(event: MouseEvent) {
+		if (event.button === 0 && isRowMiningTarget(event)) dispatch('miningClick', { id: line.id, event });
+	}
+
+	function miningRowEvents(node: HTMLElement) {
+		node.addEventListener('pointerdown', startRowMining);
+		node.addEventListener('click', clickRowMining);
+		node.addEventListener('keydown', toggleMiningFromKeyboard);
+		return {
+			destroy() {
+				node.removeEventListener('pointerdown', startRowMining);
+				node.removeEventListener('click', clickRowMining);
+				node.removeEventListener('keydown', toggleMiningFromKeyboard);
+			},
+		};
+	}
+
+	function handleAudioToggle() {
+		closeActionsMenu();
+		dispatch('audioToggle', { lineId: line.id, text: line.text });
+	}
+
+	function handleVideoTrim() {
+		closeActionsMenu();
+		dispatch('videoTrim', { lineId: line.id, text: line.text });
+	}
+
+	function handleSaveClip() {
+		closeActionsMenu();
+		dispatch('saveClip', { lineId: line.id });
+	}
+
+	function handleOpenClipFolder() {
+		closeActionsMenu();
+		dispatch('openClipFolder', { lineId: line.id });
+	}
+
+	function handleDeleteClip() {
+		closeActionsMenu();
+		if (getActionsWindow().confirm('Move this clip to the trash? You can restore it from there.')) {
+			dispatch('deleteClip', { lineId: line.id });
+		}
+	}
+
+	function openAIHelp() {
+		closeActionsMenu();
+		aiHelpOpen = true;
+	}
+
+	function closeAIHelp() {
+		aiHelpOpen = false;
+		tick().then(() => actionsMenuButton?.focus());
+	}
+
+	async function handleDeleteFromStats() {
+		if (!getActionsWindow().confirm('Delete this line from stats?')) {
+			return;
+		}
+
+		closeActionsMenu();
 		try {
-			const res = await fetch(getGSMEndpoint('/update_checkbox'), {
+			const response = await fetch(getGSMEndpoint('/api/delete-sentence-lines'), {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ id }),
+				body: JSON.stringify({ line_ids: [line.id] }),
 			});
-			if (!res.ok) {
-				throw new Error(`HTTP error! Status: ${res.status}`);
+			if (!response.ok) {
+				throw new Error(`HTTP error! Status: ${response.status}`);
 			}
 		} catch (error) {
-			console.error('Error updating checkbox:', error);
+			console.error(`Error deleting line ${line.id} from stats:`, error);
 		}
 	}
 
-	function buttonClick(id: string, action: string, blurTranslate: boolean = false, isLast: boolean = false) {
-		// const endpoint = action === 'Screenshot' ? '/get-screenshot' : '/play-audio';
+	function handleAction(id: string, action: string, blurTranslate: boolean = false, automatic: boolean = false) {
+		closeActionsMenu();
+		if (action === 'TL') aiError = '';
 		const endpoints: Record<string, string> = {
 			TL: '/translate-line',
 			Screenshot: '/get-screenshot',
-			Audio: '/play-audio',
 		};
-		let endpoint = endpoints[action] ?? '';
+		const endpoint = endpoints[action];
+		if (!endpoint) {
+			return;
+		}
+		const requestText = line.text.trim();
+		if (action === 'TL') {
+			if (pendingTranslations.has(requestText)) return;
+			// Manual requests consult GSM's cache so a changed target language
+			// can select a new result without relying on stale reader state.
+			if (automatic && line.translation && translatedSourceText === requestText) return;
+			pendingTranslations.add(requestText);
+			isTranslating = true;
+		}
 		fetch(getGSMEndpoint(endpoint), {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id, text: line.text }),
+			body: JSON.stringify({ id, text: line.text, automatic }),
 		})
-			.then((response) => {
+			.then(async (response) => {
 				if (!response.ok) {
-					throw new Error(`HTTP error! Status: ${response.status}`);
+					const data = await response.json().catch(() => ({}));
+					throw new Error(data.error || `Request failed (HTTP ${response.status}).`);
 				}
 				return response.json();
 			})
 			.then((data) => {
 				if (action === 'TL') {
+					if (!componentMounted || line.id !== id || line.text.trim() !== requestText) return;
+					const container = paragraph.closest<HTMLElement>('.textline2')?.parentElement ?? null;
+					// Capture before render so a delayed translation respects the selected scroll behavior.
+					const shouldFollowTranslation =
+						isLast &&
+						shouldAutoScroll(
+							$alwaysScrollToNewest$,
+							isScrolledToEnd(
+								pipWindow || window,
+								container,
+								$reverseLineOrder$,
+								isVerticalDisplay,
+							),
+						);
+
+					translatedSourceText = requestText;
 					line.translation = data['TL'];
 					if (blurTranslate) {
 						line.blurTranslation = true;
@@ -159,136 +472,187 @@
 						}, $unblurTLTimer$ * 1000);
 					}
 
-					if (!line.text.endsWith('\n')) {
-						line.text += '\n';
+					if (line.index !== undefined) {
+						$lineData$[line.index] = line;
 					}
-					$lineData$[line.index] = line;
-					tick().then(() => {
-						const behavior = $enableLineAnimation$ ? 'smooth' : 'auto';
-						paragraph?.scrollIntoView({
-							behavior,
-							block: $reverseLineOrder$ ? 'start' : 'end',
-							inline: isVerticalDisplay ? 'end' : 'nearest',
-						});
-						// Scroll a bit more down
-						(pipWindow || window).scrollBy(0, 50);
-					});
+					if (shouldFollowTranslation) {
+						updateScroll(pipWindow || window, container, $reverseLineOrder$, isVerticalDisplay,
+							$enableLineAnimation$ ? 'smooth' : 'auto');
+					}
 				}
 			})
 			.catch((error) => {
+				if (action === 'TL' && componentMounted && line.id === id && line.text.trim() === requestText) {
+					aiError = error.message || 'Translation failed. Check that GSM is running and retry.';
+				}
 				console.error(`Error performing ${action} action for event ID: ${id}`, error);
+			})
+			.finally(() => {
+				if (action === 'TL') {
+					pendingTranslations.delete(requestText);
+					isTranslating = pendingTranslations.size > 0;
+				}
 			});
 	}
 </script>
 
 {#key line.text}
-	<div class="textline2">
-		{#if $showGSMCheckboxes$}
-			<input
-				type="checkbox"
-				class="multi-line-checkbox"
-				class:invisible={!($lineIDs$ && $lineIDs$.includes(line.id))}
-				id="multi-line-checkbox-{line.id}"
-				aria-label={line.id}
-				on:change={() => toggleCheckbox(line.id)}
-			/>
-		{/if}
-		<p
-			class="my-2 cursor-pointer border-2"
-			class:py-4={!isVerticalDisplay}
-			class:px-2={!isVerticalDisplay}
-			class:py-2={isVerticalDisplay}
-			class:px-4={isVerticalDisplay}
-			class:border-transparent={!isSelected}
-			class:cursor-text={isEditable}
-			class:border-primary={isSelected}
-			class:border-accent-focus={isEditable}
-			class:whitespace-pre-wrap={$preserveWhitespace$}
-			contenteditable={isEditable}
-			on:dblclick={handleDblClick}
-			on:keyup={dummyFn}
-			bind:this={paragraph}
-			in:fly={{ x: isVerticalDisplay ? 100 : -100, duration: $enableLineAnimation$ ? 250 : 0 }}
-		>
-			{line.text}
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard mining belongs to the row; grouping preserves access to its child action buttons.) -->
+	<div
+		class="textline2"
+		class:mining-selected={miningSelected}
+		class:mining-selectable={isActiveGSMLine}
+		class:vertical={isVerticalDisplay}
+		role="group"
+		tabindex={isActiveGSMLine ? 0 : undefined}
+		aria-label={isActiveGSMLine ? (miningSelected ? 'Selected line for mining' : 'Select line for mining') : undefined}
+		aria-keyshortcuts={isActiveGSMLine ? 'Space Enter' : undefined}
+		data-line-id={line.id}
+		data-mining-id={isActiveGSMLine ? line.id : undefined}
+		use:miningRowEvents
+	>
+		<div class="line-body" aria-busy={isTranslating}>
+		{#if lineTextMounted}
+			<p
+				class="line-source"
+				class:line-selected={isSelected}
+				class:cursor-text={isEditable}
+				class:border-primary={isSelected}
+				class:border-accent-focus={isEditable}
+				class:whitespace-pre-wrap={$preserveWhitespace$}
+				contenteditable={isEditable}
+				on:dblclick={handleDblClick}
+				on:keyup={dummyFn}
+				bind:this={paragraph}
+				in:fly={{ x: isVerticalDisplay ? 100 : -100, duration: $enableLineAnimation$ ? 250 : 0 }}
+			>
+				<span class="source-text">{line.text}</span>
+			</p>
 			{#if line.translation}
-				<p
-					class:blur-translation={line.blurTranslation}
-					style="color: #888; padding-bottom: 16px; padding-top: 16px; width: 100%; {line.blurTranslation
-						? 'filter: blur(8px); transition: filter 0.2s;'
-						: ''}"
-					on:mouseenter={line.blurTranslation
-						? function () {
-								this.style.filter = 'blur(0px)';
-								this.style.transition = 'filter 0.3s';
-							}
-						: undefined}
-					on:mouseleave={line.blurTranslation
-						? function () {
-								this.style.filter = 'blur(8px)';
-							}
-						: undefined}
-				>
-					<i>{line.translation}</i>
-				</p>
+				<div class="line-translation" role="group" aria-label="Translation">
+					{#if line.blurTranslation}
+						<button type="button" class="translation-text translation-blurred" aria-label="Reveal translation" on:click={() => (line.blurTranslation = false)}>{line.translation}</button>
+					{:else}
+						<div class="translation-text"><span class="translation-content">{line.translation}</span></div>
+					{/if}
+				</div>
 			{/if}
-		</p>
+		{/if}
+		</div>
 		<div class="line-actions-container" class:hidden={$settingsOpen$}>
-			{#if $lineIDs$ && $lineIDs$.includes(line.id)}
+			{#if line.excludedFromStats}
+				<div
+					class="line-badge unselectable"
+					title="GSM did not count this line toward stats because collection was paused or the line was excluded by spam detection or another explicit exclusion."
+					tabindex="-1"
+				>
+					Not in GSM stats
+				</div>
+			{/if}
+			{#if isActiveGSMLine || isClipSaved}
 				<div class="textline-buttons unselectable">
 					{#if $showScreenshotButton$}
 						<button
-							class="hide-on-mobile"
-							on:click={() => buttonClick(line.id, 'Screenshot')}
+							class="hide-on-mobile action-button"
+							on:click={() => handleAction(line.id, 'Screenshot')}
 							title="Screenshot"
-							style="background-color: #333; color: #fff; border: 1px solid #555; padding: 6px 10px; font-size: 10px; border-radius: 4px; cursor: pointer; transition: background-color 0.3s;"
 							tabindex="-1"
 						>
-							&#x1F4F7;
+							<Icon path={mdiCameraOutline} width="20px" height="20px" />
+						</button>
+					{/if}
+					{#if $showTrimVideoButton$}
+						<button
+							class="hide-on-mobile action-button"
+							on:click={handleVideoTrim}
+							title="Save cropped replay"
+							tabindex="-1"
+						>
+							<Icon path={mdiMovieOutline} width="20px" height="20px" />
+						</button>
+					{/if}
+					{#if isClipSaved}
+						<button
+							class="action-button clip-status"
+							class:menu-open={openMenu === 'clip'}
+							on:click={(event) => toggleMenu(event, 'clip')}
+							title="Clip saved for later"
+							aria-label="Clip saved for later"
+							aria-expanded={openMenu === 'clip'}
+							tabindex="-1"
+						>
+							<Icon path={mdiContentSaveCheck} width="20px" height="20px" />
+						</button>
+					{:else if $showSaveClipButton$}
+						<!-- Kept visible on small screens: saving from a phone or tablet is the main use. -->
+						<button
+							class="action-button"
+							on:click={handleSaveClip}
+							title={isSavingClip ? 'Saving…' : 'Save clip for later'}
+							aria-label="Save clip for later"
+							tabindex="-1"
+							disabled={isSavingClip}
+						>
+							<Icon path={mdiContentSave} width="20px" height="20px" />
 						</button>
 					{/if}
 					{#if $showAudioButton$}
 						<button
-							class="hide-on-mobile"
-							on:click={() => buttonClick(line.id, 'Audio')}
-							title="Audio"
-							style="background-color: #333; color: #fff; border: 1px solid #555; padding: 6px 10px; font-size: 10px; border-radius: 4px; cursor: pointer; transition: background-color 0.3s;"
+							class="hide-on-mobile action-button"
+							class:audio-active={isAudioLine && audioIsPlaying}
+							on:click={handleAudioToggle}
+							title={audioButtonTitle}
 							tabindex="-1"
+							disabled={isAudioPending}
 						>
-							&#x1F50A;
+							<Icon path={isAudioLine && audioIsPlaying ? mdiStop : mdiPlay} width="20px" height="20px" />
 						</button>
 					{/if}
 					{#if $showTranslateButton$}
 						<button
-							on:click={() => buttonClick(line.id, 'TL')}
+							class="action-button"
+							on:click={() => handleAction(line.id, 'TL')}
 							title="Translate"
-							style="background-color: #333; color: #fff; border: 1px solid #555; padding: 6px 10px; font-size: 10px; border-radius: 4px; cursor: pointer; transition: background-color 0.3s;"
 							tabindex="-1"
 						>
-							🌐
+							<Icon path={mdiTranslate} width="20px" height="20px" />
 						</button>
 					{/if}
 				</div>
-			{:else if $timedOutIDs$.includes(line.id)}
-				<div
-					class="line-indicator unselectable"
-					title="Line is outside replay buffer"
-					tabindex="-1"
-					style="color: #666;"
-				>
-					<Icon path={mdiClockOutline} width="32px" height="32px" />
-				</div>
+			{:else if isTimedOutGSMLine}
+				{#if $showExpiredIcon$}
+					<div
+						class="line-indicator unselectable"
+						title="Line is outside replay buffer"
+						tabindex="-1"
+						style="color: #666;"
+					>
+						<Icon path={mdiClockOutline} width="32px" height="32px" />
+					</div>
+				{/if}
 				{#if $showTranslateButton$}
 					<button
-						on:click={() => buttonClick(line.id, 'TL')}
+						class="action-button"
+						on:click={() => handleAction(line.id, 'TL')}
 						title="Translate"
-						style="background-color: #333; color: #fff; border: 1px solid #555; padding: 6px 10px; font-size: 10px; border-radius: 4px; cursor: pointer; transition: background-color 0.3s; margin-left: 5px;"
+						style="margin-left: 5px;"
 						tabindex="-1"
 					>
-						🌐
+						<Icon path={mdiTranslate} width="20px" height="20px" />
 					</button>
 				{/if}
-			{:else}
+			{:else if line.gsmStatus === 'external'}
+				{#if $showTranslateButton$}
+					<button
+						class="action-button"
+						on:click={() => handleAction(line.id, 'TL')}
+						title="Translate"
+						tabindex="-1"
+					>
+						<Icon path={mdiTranslate} width="20px" height="20px" />
+					</button>
+				{/if}
+			{:else if $showExpiredIcon$}
 				<!-- Show different icon for lines that are from before GSM was started. -->
 				<div
 					class="line-indicator unselectable"
@@ -299,10 +663,98 @@
 					<Icon path={mdiHistory} width="32px" height="32px" />
 				</div>
 			{/if}
+			{#if canAskAI && $showMenuButton$}
+				<div class="actions-menu">
+					<button
+						class="action-button menu-toggle"
+						class:menu-open={actionsMenuOpen}
+						on:click={(event) => toggleMenu(event, 'actions')}
+						title="More line actions"
+						aria-label="More line actions"
+						aria-expanded={actionsMenuOpen}
+						bind:this={actionsMenuButton}
+					>
+						<Icon path={mdiDotsHorizontal} width="20px" height="20px" />
+					</button>
+				</div>
+			{/if}
+			{#if openMenu}
+				<div
+					class="actions-menu-popover"
+					class:clip-menu={openMenu === 'clip'}
+					style={actionsMenuStyle}
+					bind:this={actionsMenuPopover}
+				>
+					{#if openMenu === 'clip'}
+						<div class="clip-menu-info" title="Disk space used by this clip">
+							<span aria-hidden="true">💾</span>
+							<span>Clip{clipSizeLabel ? ` · ${clipSizeLabel}` : ''}</span>
+						</div>
+						<button on:click={handleOpenClipFolder} title="Open clip folder">
+							<span aria-hidden="true">📂</span>
+							<span>Open clip folder</span>
+						</button>
+						<button on:click={handleDeleteClip} title="Delete clip">
+							<span aria-hidden="true">🗑️</span>
+							<span>Delete clip</span>
+						</button>
+					{:else}
+						<button on:click={openAIHelp}>
+							<Icon path={mdiCreationOutline} width="16px" height="16px" />
+							<span>Ask AI</span>
+						</button>
+						{#if isActiveGSMLine || isClipSaved}
+							<button on:click={() => handleAction(line.id, 'Screenshot')}>
+								<span aria-hidden="true">📷</span>
+								<span>Screenshot</span>
+							</button>
+							<button on:click={handleVideoTrim}>
+								<span aria-hidden="true">🎬</span>
+								<span>Save cropped replay</span>
+							</button>
+							{#if !isClipSaved}
+								<button
+									on:click={handleSaveClip}
+									disabled={isSavingClip}
+									title="Keep a replay clip of this line so a card can be made later"
+								>
+									<span aria-hidden="true">💾</span>
+									<span>{isSavingClip ? 'Saving…' : 'Save clip for later'}</span>
+								</button>
+							{/if}
+							<button on:click={handleAudioToggle} disabled={isAudioPending}>
+								<Icon
+									path={isAudioLine && audioIsPlaying ? mdiStop : mdiPlay}
+									width="16px"
+									height="16px"
+								/>
+								<span>{audioButtonTitle}</span>
+							</button>
+						{/if}
+						<button on:click={() => handleAction(line.id, 'TL')} title="Translate">
+							<span aria-hidden="true">🌐</span>
+							<span>Translate</span>
+						</button>
+						{#if isActiveGSMLine}
+							<button on:click={handleDeleteFromStats}>
+								<span aria-hidden="true">🗑️</span>
+								<span>Delete from stats</span>
+							</button>
+						{/if}
+					{/if}
+				</div>
+			{/if}
 		</div>
 	</div>
 {/key}
-{@html newLineCharacter}
+{#if aiError}
+	<p role="alert" class="mx-4 text-sm">{aiError} <a class="underline" href="https://docs.gamesentenceminer.com/docs/features/ai-features" target="_blank" rel="noreferrer">AI setup guide</a></p>
+{/if}
+{#if canAskAI && aiHelpOpen && !$settingsOpen$}
+	{#key `${line.id}:${line.text.trim()}`}
+		<AIHelp id={line.id} text={line.text} on:close={closeAIHelp} />
+	{/key}
+{/if}
 {#if $milestoneLines$.has(line.id)}
 	<div
 		class="flex justify-center text-xs my-2 py-2 border-primary border-dashed milestone"
@@ -325,38 +777,106 @@
 		outline: none;
 	}
 
-	.multi-line-checkbox {
-		transform: scale(1.5);
-		margin-right: 10px;
-		background-color: #00ffff !important; /* Cyan/Electric Blue */
-		border: 4px solid #00ffff; /* Keep the border the same color */
-	}
+	.textline2:focus-visible, .action-button:focus-visible,
+	button.translation-text:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }
+	.mining-selectable { cursor: pointer; }
+	.source-text, .translation-content { cursor: text; }
 
-	.multi-line-checkbox.invisible {
-		visibility: hidden;
-	}
-
-	.textline-buttons > button {
-		background-color: #1a73e8;
-		color: #ffffff;
-		border: none;
-		padding: 8px 15px;
-		font-size: 14px;
+	.action-button {
+		background-color: color-mix(in srgb, var(--color-base-content) 3%, transparent);
+		color: color-mix(in srgb, var(--color-base-content) 88%, transparent);
+		border: 1px solid transparent;
+		padding: 7px;
+		font-size: 13px;
+		border-radius: 7px;
 		cursor: pointer;
-		transition: background-color 0.3s;
-		border-radius: 5px;
-		user-select: none; /* Make text unselectable */
+		transition: background-color 140ms, color 140ms;
+		user-select: none;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-height: 36px;
+		min-width: 36px;
 	}
 
-	.textline-buttons > button:hover {
-		background-color: #1669c1;
+	.action-button:hover {
+		background-color: color-mix(in srgb, var(--color-base-content) 12%, transparent);
+		color: var(--color-base-content);
 		cursor: pointer;
+	}
+
+	.action-button.audio-active {
+		background-color: color-mix(in srgb, var(--color-success) 15%, transparent);
+		color: var(--color-success);
+		border-color: color-mix(in srgb, var(--color-success) 35%, transparent);
+	}
+
+	.action-button.menu-open {
+		background-color: color-mix(in srgb, var(--color-base-content) 10%, transparent);
+		border-color: color-mix(in srgb, var(--color-base-content) 20%, transparent);
+	}
+
+	.action-button:disabled {
+		opacity: 0.6;
+		cursor: not-allowed;
 	}
 
 	.textline-buttons {
 		margin-left: auto; /* Align buttons to the right */
 		display: flex;
-		gap: 10px;
+		gap: 5px;
+	}
+
+	.actions-menu {
+		display: inline-flex;
+	}
+
+	.actions-menu-popover {
+		position: fixed;
+		z-index: 70;
+		display: flex;
+		width: min(172px, calc(100vw - 16px));
+		flex-direction: column;
+		overflow: hidden;
+		border: 1px solid color-mix(in srgb, var(--color-base-content) 18%, transparent);
+		border-radius: 9px;
+		background: var(--color-base-200, #222);
+		box-shadow: 0 4px 14px rgb(0 0 0 / 35%);
+		font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+		font-size: 12px;
+		font-weight: 400;
+		line-height: 1.2;
+		letter-spacing: normal;
+		writing-mode: horizontal-tb;
+	}
+
+	.actions-menu-popover button {
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		min-height: 30px;
+		border: 0;
+		border-bottom: 1px solid color-mix(in srgb, var(--color-base-content) 8%, transparent);
+		background: transparent;
+		color: var(--color-base-content);
+		padding: 6px 8px;
+		font: inherit;
+		text-align: left;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+
+	.actions-menu-popover button:last-child {
+		border-bottom: 0;
+	}
+
+	.actions-menu-popover button:hover {
+		background: color-mix(in srgb, var(--color-base-content) 8%, transparent);
+	}
+
+	.actions-menu-popover button:disabled {
+		opacity: 0.6;
+		cursor: not-allowed;
 	}
 
 	/* Hide only buttons with .hide-on-mobile on mobile devices */
@@ -367,12 +887,77 @@
 	}
 
 	.textline2 {
-		margin: 15px 0;
-		padding: 15px;
-		display: flex;
+		margin: 4px 0;
+		padding: 14px 12px;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: center;
-		gap: 15px;
+		gap: 12px;
+		border: 1px solid transparent;
+		border-left-width: 3px;
+		border-radius: 10px;
+		transition: background-color 140ms, border-color 140ms;
 	}
+	.textline2.mining-selectable:not(.mining-selected):hover,
+	.textline2.mining-selectable:not(.mining-selected):focus-within {
+		background: color-mix(in srgb, var(--color-base-content) 3%, transparent);
+		border-left-color: color-mix(in srgb, var(--color-base-content) 25%, transparent);
+	}
+	.textline2.mining-selected {
+		background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+		border-left-color: color-mix(in srgb, var(--color-primary) 75%, var(--color-base-content));
+	}
+	.textline2.mining-selected:hover { background: color-mix(in srgb, var(--color-primary) 16%, transparent); }
+	.line-body { min-width: 0; }
+	.line-source {
+		margin: 0;
+		padding: 0;
+		inline-size: fit-content;
+		max-inline-size: 100%;
+		line-height: 1.65;
+		border-radius: 4px;
+		overflow-wrap: anywhere;
+	}
+	.line-source.line-selected { outline: 1px solid var(--color-primary); outline-offset: 5px; }
+	.line-source[contenteditable='true'] {
+		outline: 1px solid var(--color-primary);
+		outline-offset: 5px;
+		background: color-mix(in srgb, var(--color-primary) 5%, transparent);
+	}
+	.line-translation { margin-block-start: 2px; }
+	.translation-text {
+		display: block;
+		margin: 0;
+		inline-size: fit-content;
+		max-inline-size: 100%;
+		border: 0;
+		padding: 0;
+		padding-inline-start: 8px;
+		background: transparent;
+		color: #888;
+		font: inherit;
+		font-size: 0.84em;
+		font-style: italic;
+		line-height: 1.6;
+		text-align: start;
+		white-space: pre-wrap;
+		word-break: normal;
+		overflow-wrap: anywhere;
+		transition: filter 150ms;
+	}
+	button.translation-text { cursor: pointer; }
+	.translation-blurred { filter: blur(6px); user-select: none; }
+	.translation-blurred:hover, .translation-blurred:focus-visible { filter: none; }
+	.textline2.vertical { display: flex; gap: 10px; }
+	.vertical .line-body { display: flex; flex-direction: column; gap: 12px; }
+	.vertical .line-translation { writing-mode: horizontal-tb; inline-size: 16rem; max-inline-size: 70vh; margin: 0; align-self: flex-start; }
+	.vertical .line-actions-container { writing-mode: horizontal-tb; }
+	@media (max-width: 640px) {
+		.textline2 { padding: 12px 2px; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+		.line-actions-container { grid-column: 1; grid-row: 2; padding-block-start: 0; }
+		.action-button { padding: 5px; }
+	}
+	@media (prefers-reduced-motion: reduce) { .textline2, .translation-text, .action-button { transition: none; } }
 
 	.unselectable,
 	.unselectable * {
@@ -398,12 +983,37 @@
 		opacity: 1;
 	}
 
-	.line-actions-container {
-		margin-left: auto;
-		min-width: 128px; /* Reserve minimum space for icons */
+	.clip-status {
+		color: var(--color-success);
+	}
+
+	.clip-menu-info {
 		display: flex;
 		align-items: center;
+		gap: 7px;
+		padding: 7px 10px;
+		opacity: 0.7;
+	}
+
+	.line-actions-container {
+		margin-left: auto;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		align-self: center;
 		justify-content: flex-end;
+		gap: 5px;
+	}
+
+	.line-badge {
+		background: rgba(255, 193, 7, 0.15);
+		border: 1px solid rgba(255, 193, 7, 0.45);
+		color: #f5d76e;
+		border-radius: 999px;
+		padding: 4px 10px;
+		font-size: 11px;
+		line-height: 1.2;
+		white-space: nowrap;
 	}
 
 	.hidden {

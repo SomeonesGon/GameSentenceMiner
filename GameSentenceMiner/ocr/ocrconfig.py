@@ -1,10 +1,15 @@
 import configparser
 import os
 
+from GameSentenceMiner.util.data_directory import get_owocr_config_path
+
+DEFAULT_CONFIG_PATH = get_owocr_config_path()
+
+
 class OCRConfig:
-    def __init__(self, config_file=os.path.expanduser("~/.config/owocr_config.ini")):
+    def __init__(self, config_file=DEFAULT_CONFIG_PATH):
         self.config_file = config_file
-        self.config = configparser.ConfigParser(allow_no_value=True)
+        self.config = configparser.ConfigParser(allow_no_value=True, interpolation=None)
         self.raw_config = {}  # Store the raw lines of the config file
         self.load_config()
 
@@ -13,12 +18,14 @@ class OCRConfig:
             self.raw_config = self._read_config_with_comments()
             self.config.read_dict(self._parse_config_to_dict())
         else:
-            self.create_default_config()
+            # Keep the legacy config optional. Defaults are available in
+            # memory, but constructing GSM must not create a hidden OWOCR file.
+            self.create_default_config(save=False)
 
-    def create_default_config(self):
+    def create_default_config(self, save=True):
         self.raw_config = {
             "general": [
-                ";engines = avision,alivetext,bing,glens,glensweb,gvision,azure,mangaocr,winrtocr,oneocr,easyocr,rapidocr,ocrspace",
+                ";engines = avision,alivetext,bing,glens,glensweb,gvision,azure,mangaocr,winrtocr,oneocr,screenai,mlkitocr,easyocr,rapidocr,ocrspace",
                 ";engine = glens",
                 "read_from = screencapture",
                 "write_to = websocket",
@@ -36,7 +43,7 @@ class OCRConfig:
                 ";combo_pause = <ctrl>+<shift>+p",
                 ";note: this specifies a combo to wait on for switching the OCR engine. As an example: <ctrl>+<shift>+a. To be used with combo_pause. The list of keys can be found here: https://pynput.readthedocs.io/en/latest/keyboard.html#pynput.keyboard.Key",
                 ";combo_engine_switch = <ctrl>+<shift>+a",
-                ";note: screen_capture_area can be empty for the coordinate picker, \"screen_N\" (where N is the screen number starting from 1) for an entire screen, have a manual set of coordinates (x,y,width,height) or a window name (the first matching window title will be used).",
+                ';note: screen_capture_area can be empty for the coordinate picker, "screen_N" (where N is the screen number starting from 1) for an entire screen, have a manual set of coordinates (x,y,width,height) or a window name (the first matching window title will be used).',
                 ";screen_capture_area = ",
                 ";screen_capture_area = screen_1",
                 ";screen_capture_area = 400,200,1500,600",
@@ -49,17 +56,40 @@ class OCRConfig:
             ],
             "winrtocr": [";url = http://aaa.xxx.yyy.zzz:8000"],
             "oneocr": [";url = http://aaa.xxx.yyy.zzz:8001"],
-            "azure": [";api_key = api_key_here", ";endpoint = https://YOURPROJECT.cognitiveservices.azure.com/"],
-            "mangaocr": ["pretrained_model_name_or_path = kha-white/manga-ocr-base", "force_cpu = False"],
+            "screenai": [
+                ";resources_dir = C:\\path\\to\\screen_ai\\resources",
+                ";parser = generated",
+                ";pad_to_multiple_32 = False",
+                ";light_mode = False",
+            ],
+            "mlkitocr": [
+                ";url = http://192.168.1.178:8550/ocr",
+                ";script = japanese",
+                ";timeout = 3",
+            ],
+            "azure": [
+                ";api_key = api_key_here",
+                ";endpoint = https://YOURPROJECT.cognitiveservices.azure.com/",
+            ],
+            "mangaocr": [
+                "pretrained_model_name_or_path = kha-white/manga-ocr-base",
+                "force_cpu = False",
+            ],
             "easyocr": ["gpu = True"],
             "ocrspace": [";api_key = api_key_here"],
         }
         self.config.read_dict(self._parse_config_to_dict())
-        self.save_config()
+        if save:
+            self.save_config()
 
     def _read_config_with_comments(self):
-        with open(self.config_file, "r") as f:
-            lines = f.readlines()
+        try:
+            with open(self.config_file, encoding="utf-8-sig") as f:
+                lines = f.readlines()
+        except UnicodeDecodeError:
+            # Older GSM editors saved using Windows's local ANSI code page.
+            with open(self.config_file, encoding="locale") as f:
+                lines = f.readlines()
         config_data = {}
         current_section = None
         for line in lines:
@@ -82,11 +112,10 @@ class OCRConfig:
         return parsed_config
 
     def save_config(self):
-        with open(self.config_file, "w") as f:
+        with open(self.config_file, "w", encoding="utf-8") as f:
             for section, lines in self.raw_config.items():
                 f.write(f"[{section}]\n")
-                for line in lines:
-                    f.write(f"{line}\n")
+                f.writelines(f"{line}\n" for line in lines)
 
     def get_value(self, section, key):
         if section in self.config and key in self.config[section]:
@@ -95,7 +124,7 @@ class OCRConfig:
 
     def set_value(self, section, key, value):
         if section not in self.config:
-            self.raw_config[section] = [] #add section if it does not exist.
+            self.raw_config[section] = []  # add section if it does not exist.
         if section not in self.config:
             self.config[section] = {}
         self.config[section][key] = str(value)

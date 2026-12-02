@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2023-2025  Yomitan Authors
+ * Copyright (C) 2023-2026  Yomitan Authors
  * Copyright (C) 2016-2022  Yomichan Authors
  *
  * This program is free software: you can redistribute it and/or modify
@@ -16,17 +16,17 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import {FrameClient} from '../comm/frame-client.js';
-import {DynamicProperty} from '../core/dynamic-property.js';
-import {EventDispatcher} from '../core/event-dispatcher.js';
-import {EventListenerCollection} from '../core/event-listener-collection.js';
-import {ExtensionError} from '../core/extension-error.js';
-import {safePerformance} from '../core/safe-performance.js';
-import {deepEqual} from '../core/utilities.js';
-import {addFullscreenChangeEventListener, computeZoomScale, convertRectZoomCoordinates, getFullscreenElement} from '../dom/document-util.js';
-import {loadStyle} from '../dom/style-util.js';
-import {checkPopupPreviewURL} from '../pages/settings/popup-preview-controller.js';
-import {ThemeController} from './theme-controller.js';
+import { FrameClient } from '../comm/frame-client.js';
+import { DynamicProperty } from '../core/dynamic-property.js';
+import { EventDispatcher } from '../core/event-dispatcher.js';
+import { EventListenerCollection } from '../core/event-listener-collection.js';
+import { ExtensionError } from '../core/extension-error.js';
+import { safePerformance } from '../core/safe-performance.js';
+import { deepEqual } from '../core/utilities.js';
+import { addFullscreenChangeEventListener, computeZoomScale, convertRectZoomCoordinates, getFullscreenElement } from '../dom/document-util.js';
+import { loadStyle } from '../dom/style-util.js';
+import { checkPopupPreviewURL } from '../pages/settings/popup-preview-controller.js';
+import { ThemeController } from './theme-controller.js';
 
 /**
  * This class is the container which hosts the display of search results.
@@ -60,6 +60,8 @@ export class Popup extends EventDispatcher {
         this._injectPromise = null;
         /** @type {boolean} */
         this._injectPromiseComplete = false;
+        /** @type {number} */
+        this._showContentToken = 0;
         /** @type {DynamicProperty<boolean>} */
         this._visible = new DynamicProperty(false);
         /** @type {boolean} */
@@ -93,6 +95,8 @@ export class Popup extends EventDispatcher {
         this._displayMode = 'default';
         /** @type {boolean} */
         this._displayModeIsFullWidth = false;
+        /** @type {import('settings').PopupFullWidthPosition} */
+        this._fullWidthPosition = 'bottom';
         /** @type {boolean} */
         this._scaleRelativeToVisualViewport = true;
         /** @type {boolean} */
@@ -236,6 +240,9 @@ export class Popup extends EventDispatcher {
      * @param {boolean} changeFocus Whether or not the parent popup or host frame should be focused.
      */
     hide(changeFocus) {
+        // A cold popup can still be preparing its frame while auto-hide runs.
+        // Cancel that show even when the frame has not become visible yet.
+        this._showContentToken += 1;
         if (!this.isVisibleSync()) {
             return;
         }
@@ -333,15 +340,18 @@ export class Popup extends EventDispatcher {
     async showContent(details, displayDetails) {
         if (this._optionsContext === null) { throw new Error('Options not assigned'); }
 
+        const token = ++this._showContentToken;
         const {optionsContext, sourceRects, writingMode} = details;
         if (optionsContext !== null) {
             await this._setOptionsContextIfDifferent(optionsContext);
         }
+        if (token !== this._showContentToken) { return; }
 
         // If there's already a timer running on the same popup from a previous lookup, reset it
         this.stopHideDelayed();
 
-        await this._show(sourceRects, writingMode);
+        await this._show(sourceRects, writingMode, token);
+        if (token !== this._showContentToken) { return; }
 
         if (displayDetails !== null) {
             safePerformance.mark('invokeDisplaySetContent:start');
@@ -699,18 +709,38 @@ export class Popup extends EventDispatcher {
     /**
      * @param {import('popup').Rect[]} sourceRects
      * @param {import('document-util').NormalizedWritingMode} writingMode
+     * @param {number} token
      */
-    async _show(sourceRects, writingMode) {
+    async _show(sourceRects, writingMode, token) {
         const injected = await this._inject();
-        if (!injected) { return; }
+        if (!injected || token !== this._showContentToken) { return; }
 
         const viewport = this._getViewport(this._scaleRelativeToVisualViewport);
         let {left, top, width, height, after, below} = this._getPosition(sourceRects, writingMode, viewport);
 
         if (this._displayModeIsFullWidth) {
             left = viewport.left;
-            top = below ? viewport.bottom - height : viewport.top;
             width = viewport.right - viewport.left;
+
+            const sourceRect = this._getBoundingSourceRect(this._convertSourceRectsCoordinateSpace(sourceRects));
+            const overflowAbove = (sourceRect.top - height) < viewport.top;
+            const overflowBelow = (sourceRect.bottom + height) > viewport.bottom;
+
+            switch (this._fullWidthPosition) {
+                case 'top':
+                    // Default to top, unless there is overflow, then set to bottom.
+                    top = overflowAbove ? viewport.bottom - height : viewport.top;
+                    below = overflowAbove;
+                    break;
+                case 'bottom':
+                    // Default to bottom, unless there is overflow below, then move to top.
+                    top = overflowBelow ? viewport.top : viewport.bottom - height;
+                    // If overflowBelow, remove top border, otherwise remove bottom.
+                    below = !overflowBelow;
+                    break;
+                case 'above-cursor':
+                    break;
+            }
         }
 
         const frame = this._frame;
@@ -769,6 +799,10 @@ export class Popup extends EventDispatcher {
             if (contentWindow !== null) {
                 contentWindow.focus();
             }
+        } else if (getFullscreenElement() !== null) {
+            // In fullscreen, only blur the frame to let focus return implicitly.
+            // Calling window.focus() causes Chrome to exit fullscreen asynchronously.
+            this._frame.blur();
         } else {
             // Firefox doesn't like focusing window without first blurring the iframe.
             // this._frame.contentWindow.blur() doesn't work on Firefox for some reason.
@@ -1125,9 +1159,10 @@ export class Popup extends EventDispatcher {
         this._horizontalTextPositionBelow = (general.popupHorizontalTextPosition === 'below');
         this._displayMode = general.popupDisplayMode;
         this._displayModeIsFullWidth = (this._displayMode === 'full-width');
+        this._fullWidthPosition = general.popupFullWidthPosition;
         this._scaleRelativeToVisualViewport = general.popupScaleRelativeToVisualViewport;
-        this._useSecureFrameUrl = general.useSecurePopupFrameUrl;
-        this._useShadowDom = general.usePopupShadowDom;
+        this._useSecureFrameUrl = false;
+        this._useShadowDom = false;
         this._customOuterCss = general.customPopupOuterCss;
         this._hidePopupOnCursorExit = scanning.hidePopupOnCursorExit;
         this._hidePopupOnCursorExitDelay = scanning.hidePopupOnCursorExitDelay;

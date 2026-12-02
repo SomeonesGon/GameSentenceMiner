@@ -1,34 +1,68 @@
 {
   "name": "gamesentenceminer",
   "productName": "GameSentenceMiner",
-  "version": "1.16.11",
+  "version": "2026.11.0",
   "description": "GameSentenceMiner",
-  "main": "dist/main/main.js",
+  "main": "dist/main/bootstrap.js",
+  "desktopName": "com.beangate.gamesentenceminer.desktop",
   "scripts": {
-    "start": "npm run build && electron .",
-    "build": "tsc",
-    "dev": "tsc --watch",
-    "app:dir": "electron-builder --dir",
-    "app:dist": "tsc && electron-builder",
-    "app:deploy": "electron-builder --publish=always"
+    "start": "npm run build && node scripts/electron-start.cjs",
+    "agent:restart": "node scripts/restart-gsm.mjs",
+    "agent:status": "node scripts/restart-gsm.mjs --status",
+    "build": "npm run sync:version && npm run sync:theme && npm run sync:legacy && npm run build:main && npm run build:renderer",
+    "build:main": "tsc -p tsconfig.electron.json",
+    "build:renderer": "vite build --config electron-src/renderer/vite.config.ts",
+    "build:windows-audio": "node scripts/build-windows-audio-helper.mjs",
+    "build:windows-speech": "node scripts/build-windows-speech-helper.mjs",
+    "build:windows-helpers": "node scripts/build-windows-helpers.mjs",
+    "build:game-background": "node scripts/build-game-background-hooks.mjs",
+    "test:game-background": "node scripts/test-game-background-hooks.mjs && node scripts/test-direct-input-background-hooks.mjs",
+    "dev": "npm run sync:theme && npm run sync:legacy && concurrently -k \"npm:dev:renderer\" \"npm:dev:main\" \"npm:dev:electron\"",
+    "dev:chaos-update": "npm run build:main && node scripts/run-update-chaos.cjs",
+    "dev:main": "tsc -p tsconfig.electron.json --watch --preserveWatchOutput",
+    "dev:renderer": "vite --config electron-src/renderer/vite.config.ts",
+    "dev:electron": "wait-on tcp:5173 dist/main/main.js && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 nodemon --exitcrash --watch dist/main --watch dist/preload --ext js,mjs,cjs --exec \"node scripts/electron-dev-once.cjs\"",
+    "sync:legacy": "node electron-src/renderer/scripts/sync-legacy-assets.mjs",
+    "sync:theme": "node scripts/sync-overlay-theme.mjs",
+    "test:ts": "vitest run --config vitest.config.ts",
+    "test:ts:watch": "vitest --config vitest.config.ts",
+    "build:native": "python -m pip install --disable-pip-version-check --no-deps -e .",
+    "app:dir": "npm run build:native && npm run build && npm run build:windows-helpers && npm run stage:overlay && electron-builder --dir",
+    "sync:version": "node scripts/sync-version.mjs",
+    "changelog:validate": "node scripts/validate-changelog.mjs",
+    "changelog:export": "node scripts/export-changelog-release-asset.mjs",
+    "stage:overlay": "node scripts/stage-overlay-build.mjs",
+    "verify:overlay-package": "node scripts/verify-overlay-package.mjs",
+    "verify:vocr-package": "node scripts/verify-vocr-package.mjs",
+    "verify:python-deps": "python scripts/verify_python_dependency_policy.py",
+    "app:dist": "npm run build:native && npm run build && npm run build:windows-helpers && npm run stage:overlay && electron-builder --publish=never",
+    "app:deploy": "npm run build:native && npm run build && npm run build:windows-helpers && npm run stage:overlay && electron-builder --publish=always"
   },
   "type": "module",
   "engines": {
-    "node": ">=18"
+    "node": ">=22.22.2"
   },
   "tsc": {},
   "build": {
-    "asar": false,
-    "appId": "com.bpwhelan.gsm",
+    "asar": true,
+    "afterPack": "scripts/verify-vocr-package.mjs",
+    "appId": "com.beangate.gamesentenceminer",
     "files": [
       "dist/main/**/*",
-      "electron-src/main/index.html",
+      "dist/preload/**/*",
+      "dist/shared/**/*",
+      "dist/renderer/**/*",
+      "!dist/renderer/legacy/changelog/**/*",
       "assets/*"
     ],
     "extraFiles": [
       {
         "from": "electron-src/assets",
-        "to": "resources/assets"
+        "to": "resources/assets",
+        "filter": [
+          "**/*",
+          "!texthook/**"
+        ]
       },
       {
         "from": "GameSentenceMiner",
@@ -39,26 +73,54 @@
         "to": "resources/pyproject.toml"
       },
       {
-        "from": "GSM_Overlay/out",
-        "to": "resources/GSM_Overlay"
+        "from": "build/overlay",
+        "to": "resources/GSM_Overlay",
+        "filter": [
+          "**/*"
+        ]
       },
       {
-        "from": "requirements.lock",
-        "to": "resources/requirements.lock"
+        "from": "uv.lock",
+        "to": "resources/uv.lock"
+      },
+      {
+        "from": ".python-version",
+        "to": "resources/.python-version"
+      },
+      {
+        "from": "native",
+        "to": "resources/native",
+        "filter": [
+          "**/bin/x64/*.exe",
+          "!game-background-hooks/**"
+        ]
       }
     ],
     "win": {
       "target": "nsis",
       "icon": "assets/gsm.ico",
-      "sign": false,
-      "artifactName": "${productName}-Setup-${version}.${ext}"
+      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "extraFiles": [
+        {
+          "from": "build/game-background-hooks",
+          "to": "resources/native/game-background-hooks"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "include": "build/installer.nsh",
+      "menuCategory": "GameSentenceMiner",
+      "runAfterFinish": true
     },
     "mac": {
       "target": "dmg",
       "icon": "assets/gsm.png"
     },
     "linux": {
-      "target": "AppImage"
+      "target": "AppImage",
+      "executableName": "com.beangate.gamesentenceminer"
     },
     "publish": [
       {
@@ -76,30 +138,59 @@
   "author": "Beangate",
   "license": "LGPL-3.0-only",
   "devDependencies": {
-    "@types/archiver": "^6.0.3",
-    "@types/extract-zip": "^2.0.1",
-    "@types/tmp": "^0.2.6",
-    "@types/ws": "^8.18.0",
-    "electron": "^35.0.1",
-    "electron-builder": "^25.1.8",
-    "typescript": "^5.8.2"
+    "@electron/asar": "^3.4.1",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/archiver": "^7.0.0",
+    "@types/node": "^26.1.2",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@types/semver": "^7.7.1",
+    "@types/ws": "^8.18.1",
+    "@vitejs/plugin-react": "^6.0.4",
+    "concurrently": "^10.0.6",
+    "cross-env": "^10.0.0",
+    "daisyui": "^5.7.4",
+    "electron": "^43.8.1",
+    "electron-builder": "^26.18.0",
+    "jsdom": "^30.0.0",
+    "nodemon": "^3.1.14",
+    "png-to-ico": "^3.0.2",
+    "sharp": "^0.35.5",
+    "tailwindcss": "^4.3.1",
+    "typescript": "^6.0.3",
+    "vite": "^8.2.4",
+    "vitest": "^4.1.12",
+    "wait-on": "^9.1.0",
+    "@types/yauzl": "^3.4.0"
   },
   "dependencies": {
-    "@xterm/addon-fit": "^0.10.0",
-    "@xterm/xterm": "^5.5.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "archiver": "^7.0.1",
     "archiver-utils": "^5.0.2",
-    "axios": "^1.8.1",
+    "axios": "^1.18.1",
     "detect-port": "^2.1.0",
-    "electron-log": "^5.3.2",
-    "electron-store": "^10.0.1",
-    "electron-updater": "^6.3.9",
-    "extract-zip": "^2.0.1",
-    "fuse.js": "^7.1.0",
+    "electron-log": "^5.4.3",
+    "electron-store": "^11.0.2",
+    "electron-updater": "^6.8.9",
+    "frida": "^17.16.4",
+    "fuse.js": "^7.5.0",
     "node-window-manager": "^2.2.4",
     "nodejs-file-downloader": "^4.13.0",
-    "obs-websocket-js": "^5.0.6",
-    "tar": "^7.4.3",
-    "ws": "^8.18.1"
+    "obs-websocket-js": "^5.0.8",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "react-markdown": "^10.1.0",
+    "rehype-sanitize": "^6.0.0",
+    "remark-gfm": "^4.0.1",
+    "semver": "^7.8.5",
+    "tar": "^7.5.22",
+    "ws": "^8.21.1",
+    "yauzl": "^3.4.0"
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "@electron/get": "^5.1.0"
+    }
   }
 }

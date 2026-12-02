@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2023-2025  Yomitan Authors
+ * Copyright (C) 2023-2026  Yomitan Authors
  * Copyright (C) 2016-2022  Yomichan Authors
  *
  * This program is free software: you can redistribute it and/or modify
@@ -188,6 +188,28 @@ export class DictionaryDatabaseProxy {
      */
     async getDictionaryInfo() {
         return this._offscreen.sendMessagePromise({action: 'getDictionaryInfoOffscreen'});
+    }
+
+    /**
+     * @param {string} dictionaryTitle
+     * @returns {Promise<void>}
+     */
+    async deleteDictionary(dictionaryTitle) {
+        await this._offscreen.sendMessagePromise({action: 'databaseDeleteDictionaryOffscreen', params: {dictionaryTitle}});
+    }
+
+    /**
+     * @param {ArrayBuffer} archiveContent
+     * @param {import('dictionary-importer').ImportDetails} details
+     * @returns {Promise<import('dictionary-importer').ImportResult>}
+     */
+    async importDictionary(archiveContent, details) {
+        const response = await this._offscreen.sendMessagePromise({action: 'databaseImportDictionaryOffscreen', params: {archiveContent, details}});
+        const {result, errors} = response;
+        return {
+            result,
+            errors: errors.map((error) => ExtensionError.deserialize(error)),
+        };
     }
 
     /**

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from PyQt6.QtWidgets import QFileDialog, QFormLayout, QHBoxLayout, QLabel, QWidget
+from PyQt6.QtWidgets import QFileDialog, QFormLayout, QHBoxLayout, QLabel, QPushButton, QWidget
 from typing import TYPE_CHECKING
+
+from GameSentenceMiner.util.config.configuration import is_windows
 
 from ..labels import LabelColor
 
@@ -15,6 +17,18 @@ def build_advanced_tab(window: ConfigWindow, i18n: dict) -> QWidget:
     layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
     tabs_i18n = i18n.get("tabs", {})
 
+    sync_button = QPushButton("Encrypted device sync…")
+
+    def open_sync():
+        from GameSentenceMiner.ui.sync_settings_dialog import SyncSettingsDialog
+
+        window._flush_pending_auto_save()
+        if window.save_settings(show_indicator=False, immediate_reload=True):
+            SyncSettingsDialog(window).exec()
+
+    sync_button.clicked.connect(open_sync)
+    layout.addRow("Device sync", sync_button)
+
     note_label = QLabel(tabs_i18n.get("advanced", {}).get("player_note", "..."))
     note_label.setStyleSheet("color: red;")
     layout.addRow(note_label)
@@ -27,18 +41,31 @@ def build_advanced_tab(window: ConfigWindow, i18n: dict) -> QWidget:
         window._create_labeled_widget(tabs_i18n, "advanced", "video_player_path"),
         window._create_browse_widget(window.video_player_path_edit, QFileDialog.FileMode.ExistingFile),
     )
-    layout.addRow(window._create_labeled_widget(tabs_i18n, "advanced", "play_latest_hotkey"), window.play_latest_audio_hotkey_edit)
-    layout.addRow(window._create_labeled_widget(tabs_i18n, "advanced", "multiline_storage_field"), window.multi_line_sentence_storage_field_edit)
-    layout.addRow(window._create_labeled_widget(tabs_i18n, "advanced", "ocr_port"), window.ocr_websocket_port_edit)
     layout.addRow(
-        window._create_labeled_widget(tabs_i18n, "advanced", "texthooker_comm_port"),
-        window.texthooker_communication_websocket_port_edit,
+        window._create_labeled_widget(tabs_i18n, "advanced", "polling_rate"),
+        window.polling_rate_edit,
     )
-    layout.addRow(window._create_labeled_widget(tabs_i18n, "advanced", "polling_rate"), window.polling_rate_edit)
-    layout.addRow(window._create_labeled_widget(tabs_i18n, "advanced", "localhost_bind_address"), window.localhost_bind_address_edit)
+    layout.addRow(
+        window._create_labeled_widget(tabs_i18n, "advanced", "localhost_bind_address"),
+        window.localhost_bind_address_edit,
+    )
+    layout.addRow(
+        window._create_labeled_widget(tabs_i18n, "advanced", "direct_websocket_port", color=LabelColor.ADVANCED),
+        window.direct_websocket_port_edit,
+    )
     layout.addRow(QLabel("Longest Sleep Time (s)"), window.longest_sleep_time_edit)
-
-    dont_collect_stats_label = window._create_labeled_widget(tabs_i18n, "advanced", "dont_collect_stats", color=LabelColor.ADVANCED)
+    layout.addRow(
+        window._create_labeled_widget(tabs_i18n, "screenshot", "capture_backend", color=LabelColor.ADVANCED),
+        window.screenshot_capture_backend_combo,
+    )
+    if is_windows():
+        layout.addRow(
+            window._create_labeled_widget(tabs_i18n, "screenshot", "wgc_capture_fps", color=LabelColor.ADVANCED),
+            window.wgc_capture_fps_spin,
+        )
+    dont_collect_stats_label = window._create_labeled_widget(
+        tabs_i18n, "advanced", "dont_collect_stats", color=LabelColor.ADVANCED
+    )
     dont_collect_stats_container = QHBoxLayout()
     dont_collect_stats_container.addWidget(window.dont_collect_stats_check)
     dont_collect_stats_warning = QLabel("Stats are ONLY local no matter what. Disabling may break features!")
@@ -47,8 +74,14 @@ def build_advanced_tab(window: ConfigWindow, i18n: dict) -> QWidget:
     dont_collect_stats_container.addStretch()
     layout.addRow(dont_collect_stats_label, dont_collect_stats_container)
 
-    layout.addRow(window._create_labeled_widget(tabs_i18n, "advanced", "current_version"), window.current_version_label)
-    layout.addRow(window._create_labeled_widget(tabs_i18n, "advanced", "latest_version"), window.latest_version_label)
+    layout.addRow(
+        window._create_labeled_widget(tabs_i18n, "advanced", "current_version"),
+        window.current_version_label,
+    )
+    layout.addRow(
+        window._create_labeled_widget(tabs_i18n, "advanced", "latest_version"),
+        window.latest_version_label,
+    )
 
     reset_widget = window._create_reset_button("advanced", window._create_advanced_tab)
     layout.addRow(reset_widget)

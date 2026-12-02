@@ -1,18 +1,28 @@
 import copy
 import json
+import math
 import os
 import time
 from threading import RLock
 from typing import Any, Dict, Optional, Tuple
 
 from GameSentenceMiner.util.config.configuration import (
+    MAX_WGC_CAPTURE_FPS,
     get_app_directory,
     is_windows,
     logger,
+    normalize_wgc_capture_fps,
 )
 
 
 ELECTRON_CONFIG_PATH = os.path.join(get_app_directory(), "electron", "config.json")
+
+
+def get_default_stability_ocr() -> str:
+    return "screenai"
+
+
+DEFAULT_STABILITY_OCR = get_default_stability_ocr()
 
 
 # Mirrors electron-src/main/store.ts defaults.
@@ -23,14 +33,14 @@ DEFAULT_STORE_CONFIG: Dict[str, Any] = {
         "ocrEnabled": False,
     },
     "yuzu": {
-        "emuPath": "C:\\Emulation\\Emulators\\yuzu-windows-msvc\\yuzu.exe",
-        "romsPath": "C:\\Emulation\\Yuzu\\Games",
+        "emuPath": "",
+        "romsPath": "",
         "launchGameOnStart": "",
         "lastGameLaunched": "",
         "games": [],
     },
-    "agentScriptsPath": "E:\\Japanese Stuff\\agent-v0.1.4-win32-x64\\data\\scripts",
-    "textractorPath": "E:\\Japanese Stuff\\Textractor\\Textractor.exe",
+    "agentScriptsPath": "",
+    "textractorPath": "",
     "startConsoleMinimized": False,
     "autoUpdateElectron": False,
     "autoUpdateGSMApp": False,
@@ -49,24 +59,68 @@ DEFAULT_STORE_CONFIG: Dict[str, Any] = {
         "lastGameLaunched": 0,
     },
     "agentPath": "",
+    "launchAgentMinimized": False,
+    "launchTextractorMinimized": False,
+    "launchLunaTranslatorMinimized": False,
     "OCR": {
         "twoPassOCR": True,
         "optimize_second_scan": True,
-        "ocr1": "oneocr",
-        "ocr2": "glens",
+        "text_appears_instantly": False,
+        "advanced_debug_logging": False,
+        "useOnlineOcr": False,
+        "ocr1": DEFAULT_STABILITY_OCR,
+        "ocr2": DEFAULT_STABILITY_OCR,
+        "menuAreaOcrEngine": "main",
         "scanRate": 0.5,
         "language": "ja",
         "ocr_screenshots": False,
         "furigana_filter_sensitivity": 0,
-        "manualOcrHotkey": "Ctrl+Shift+G",
+        "defaultSceneFuriganaFilterSensitivity": 0,
+        "manualOcrHotkey": "Ctrl+Shift+M",
+        "manualOcrGamepad": "",
+        "manualOcrDelayMs": 0,
+        "manualOcrDelayGamepadOnly": False,
+        "menuOcrHotkey": "Ctrl+Shift+G",
+        "menuOcrGamepad": "",
         "areaSelectOcrHotkey": "Ctrl+Shift+O",
+        "areaSelectOcrGamepad": "",
+        "addAreaOcrHotkey": "Alt+Shift+N",
+        "addAreaOcrGamepad": "",
+        "wholeWindowOcrHotkey": "Ctrl+Shift+W",
+        "wholeWindowOcrGamepad": "",
         "globalPauseHotkey": "Ctrl+Shift+P",
+        "globalPauseGamepad": "",
         "sendToClipboard": False,
+        "send_to_clipboard_auto": None,
+        "send_to_clipboard_menu": None,
+        "send_to_clipboard_area_select": None,
         "keep_newline": False,
+        "keep_newline_auto": None,
+        "keep_newline_menu": None,
+        "keep_newline_area_select": None,
+        "obs_capture_preprocess": "none",
+        "base_scale": 0.75,
+        "duplicate_similarity_threshold": 80,
+        "change_detection_threshold": 20,
+        "evolving_prefix_similarity_threshold": 85,
+        "truncation_compare_threshold_min": 70,
+        "truncation_strict_threshold_min": 75,
+        "truncation_similarity_margin": 15,
+        "truncation_min_length": 8,
+        "truncation_min_ratio_percent": 25,
+        "subset_chunk_min_length": 5,
+        "matching_block_short_chunk_char_limit": 4,
+        "matching_block_small_chunk_min_size": 1,
+        "matching_block_default_min_size": 2,
+        "subset_coverage_floor_percent": 80,
+        "subset_coverage_ceiling_percent": 95,
+        "subset_coverage_threshold_offset": 5,
+        "subset_longest_block_min_chars": 2,
+        "subset_longest_block_divisor": 4,
         "advancedMode": False,
         "scanRate_basic": 0.5,
-        "ocr1_advanced": "oneocr",
-        "ocr2_advanced": "glens",
+        "ocr1_advanced": DEFAULT_STABILITY_OCR,
+        "ocr2_advanced": DEFAULT_STABILITY_OCR,
         "scanRate_advanced": 0.5,
         # Legacy/compat keys still consumed by Python OCR runtime.
         "window_name": "",
@@ -74,20 +128,25 @@ DEFAULT_STORE_CONFIG: Dict[str, Any] = {
         "useWindowForConfig": False,
         "lastWindowSelected": "",
         "useObsAsOCRSource": True,
-        "ocr1_basic": "oneocr",
-        "ocr2_basic": "glens",
+        "ocr1_basic": DEFAULT_STABILITY_OCR,
+        "ocr2_basic": DEFAULT_STABILITY_OCR,
     },
     "customPythonPackage": "GameSentenceMiner",
     "windowTransparencyToolHotkey": "Ctrl+Alt+Y",
     "windowTransparencyTarget": "",
     "runWindowTransparencyToolOnStartup": False,
     "runOverlayOnStartup": False,
+    "runOverlayWithActiveGame": False,
     "obsOcrScenes": [],
     "pullPreReleases": False,
     "runManualOCROnStartup": False,
     "visibleTabs": ["launcher", "stats", "python", "console"],
     "statsEndpoint": "overview",
+    "locale": "en",
     "hasCompletedSetup": False,
+    "databaseBackupEnabled": False,
+    "databaseBackupDirectory": "",
+    "databaseBackupRetentionCount": 2,
 }
 
 
@@ -248,6 +307,22 @@ def get_electron_store() -> Store:
     return electron_store
 
 
+def get_database_backup_settings() -> Dict[str, Any]:
+    """Return the normalized automatic database backup policy."""
+    data = electron_store.read_from_disk()
+    raw_count = data.get("databaseBackupRetentionCount", 2)
+    try:
+        retention_count = int(raw_count)
+    except (TypeError, ValueError):
+        retention_count = 2
+
+    return {
+        "enabled": data.get("databaseBackupEnabled") is True,
+        "directory": str(data.get("databaseBackupDirectory") or "").strip(),
+        "retention_count": max(1, min(1000, retention_count)),
+    }
+
+
 def _get_ocr_config() -> Dict[str, Any]:
     config = electron_store.get("OCR", {})
     return config if isinstance(config, dict) else {}
@@ -257,8 +332,45 @@ def _get_ocr_value(key: str, default: Any = None) -> Any:
     return _get_ocr_config().get(key, default)
 
 
+def _get_ocr_int_value(
+    key: str,
+    default: int,
+    *,
+    min_value: int | None = None,
+    max_value: int | None = None,
+) -> int:
+    try:
+        value = int(_get_ocr_value(key, default))
+    except (TypeError, ValueError):
+        value = default
+
+    if min_value is not None:
+        value = max(min_value, value)
+    if max_value is not None:
+        value = min(max_value, value)
+    return value
+
+
 def _is_advanced_mode() -> bool:
     return bool(_get_ocr_value("advancedMode", False))
+
+
+def _get_keep_newline_key_for_source(source: str | None = None) -> str:
+    normalized = str(source or "").strip().lower()
+    if normalized == "secondary":
+        return "keep_newline_menu"
+    if normalized == "screen_cropper":
+        return "keep_newline_area_select"
+    return "keep_newline_auto"
+
+
+def _get_send_to_clipboard_key_for_source(source: str | None = None) -> str:
+    normalized = str(source or "").strip().lower()
+    if normalized == "secondary":
+        return "send_to_clipboard_menu"
+    if normalized == "screen_cropper":
+        return "send_to_clipboard_area_select"
+    return "send_to_clipboard_auto"
 
 
 def _resolve_ocr_engine(engine: Any) -> str:
@@ -275,28 +387,13 @@ def _resolve_ocr_engine(engine: Any) -> str:
     return engine_normalized
 
 
-def _get_basic_ocr1_engine(ocr_config: Dict[str, Any]) -> str:
-    ocr1 = ocr_config.get("ocr1")
-    if isinstance(ocr1, str) and ocr1.strip():
-        return ocr1
-
-    legacy_ocr1 = ocr_config.get("ocr1_basic")
-    if isinstance(legacy_ocr1, str) and legacy_ocr1.strip():
-        return legacy_ocr1
-
-    return "oneocr" if is_windows() else "meiki_text_detector"
+def _get_basic_ocr1_engine(_ocr_config: Dict[str, Any]) -> str:
+    return get_default_stability_ocr()
 
 
 def _get_basic_ocr2_engine(ocr_config: Dict[str, Any]) -> str:
-    ocr2 = ocr_config.get("ocr2")
-    if isinstance(ocr2, str) and ocr2.strip():
-        return ocr2
-
-    legacy_ocr2 = ocr_config.get("ocr2_basic")
-    if isinstance(legacy_ocr2, str) and legacy_ocr2.strip():
-        return legacy_ocr2
-
-    return "glens"
+    # Old basic profiles all stored Lens; only the new explicit opt-in enables it.
+    return "glens" if ocr_config.get("useOnlineOcr") is True else get_default_stability_ocr()
 
 
 def get_ocr_two_pass_ocr() -> bool:
@@ -311,18 +408,32 @@ def get_ocr_optimize_second_scan() -> bool:
     return bool(_get_ocr_value("optimize_second_scan", True))
 
 
+def get_ocr_text_appears_instantly() -> bool:
+    return bool(_get_ocr_value("text_appears_instantly", False))
+
+
+def get_ocr_advanced_debug_logging() -> bool:
+    return bool(_get_ocr_value("advanced_debug_logging", False))
+
+
 def get_ocr_ocr1() -> str:
     ocr_config = _get_ocr_config()
     if not _is_advanced_mode():
         return _resolve_ocr_engine(_get_basic_ocr1_engine(ocr_config))
-    return _resolve_ocr_engine(ocr_config.get("ocr1", "oneocr"))
+    return _resolve_ocr_engine(ocr_config.get("ocr1", get_default_stability_ocr()))
 
 
 def get_ocr_ocr2() -> str:
     ocr_config = _get_ocr_config()
     if not _is_advanced_mode():
         return _resolve_ocr_engine(_get_basic_ocr2_engine(ocr_config))
-    return _resolve_ocr_engine(ocr_config.get("ocr2", "glens"))
+    return _resolve_ocr_engine(ocr_config.get("ocr2", DEFAULT_STABILITY_OCR))
+
+
+def get_ocr_menu_area_engine() -> str:
+    """Allow only online overrides; local OCR must use the main engine."""
+    engine = _get_ocr_value("menuAreaOcrEngine", "main")
+    return engine if engine in ("glens", "bing") else "main"
 
 
 def get_ocr_window_name() -> str:
@@ -346,20 +457,121 @@ def get_ocr_furigana_filter_sensitivity() -> int:
         return 0
 
 
+def get_ocr_default_scene_furigana_filter_sensitivity() -> int:
+    try:
+        return int(_get_ocr_value("defaultSceneFuriganaFilterSensitivity", 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _get_ocr_hotkey_value(key: str, default: str) -> str:
+    value = _get_ocr_value(key, default)
+    if value is None:
+        return default
+    return str(value)
+
+
 def get_ocr_manual_ocr_hotkey() -> str:
-    return str(_get_ocr_value("manualOcrHotkey", "Ctrl+Shift+G") or "Ctrl+Shift+G")
+    if _get_ocr_value("menuOcrHotkey", None) is None:
+        return "Ctrl+Shift+M"
+    return _get_ocr_hotkey_value("manualOcrHotkey", "Ctrl+Shift+M")
+
+
+def get_ocr_menu_ocr_hotkey() -> str:
+    legacy_manual_hotkey = _get_ocr_hotkey_value("manualOcrHotkey", "Ctrl+Shift+G")
+    return _get_ocr_hotkey_value("menuOcrHotkey", legacy_manual_hotkey)
+
+
+def get_ocr_gamepad_hotkeys_enabled() -> bool:
+    enabled = _get_ocr_value("gamepadHotkeysEnabled", None)
+    if isinstance(enabled, bool):
+        return enabled
+
+    return any(
+        _get_ocr_hotkey_value(key, "").strip()
+        for key in (
+            "manualOcrGamepad",
+            "menuOcrGamepad",
+            "areaSelectOcrGamepad",
+            "addAreaOcrGamepad",
+            "wholeWindowOcrGamepad",
+            "globalPauseGamepad",
+        )
+    )
+
+
+def get_ocr_manual_ocr_gamepad() -> str:
+    if not get_ocr_gamepad_hotkeys_enabled():
+        return ""
+    if _get_ocr_value("menuOcrGamepad", None) is None:
+        return ""
+    return _get_ocr_hotkey_value("manualOcrGamepad", "")
+
+
+def get_ocr_manual_scan_delay_ms() -> int:
+    return _get_ocr_int_value("manualOcrDelayMs", 0, min_value=0)
+
+
+def get_ocr_manual_scan_delay_gamepad_only() -> bool:
+    return bool(_get_ocr_value("manualOcrDelayGamepadOnly", False))
+
+
+def get_ocr_menu_ocr_gamepad() -> str:
+    if not get_ocr_gamepad_hotkeys_enabled():
+        return ""
+    legacy_manual_gamepad = _get_ocr_hotkey_value("manualOcrGamepad", "")
+    return _get_ocr_hotkey_value("menuOcrGamepad", legacy_manual_gamepad)
 
 
 def get_ocr_area_select_ocr_hotkey() -> str:
-    return str(_get_ocr_value("areaSelectOcrHotkey", "Ctrl+Shift+O") or "Ctrl+Shift+O")
+    return _get_ocr_hotkey_value("areaSelectOcrHotkey", "Ctrl+Shift+O")
+
+
+def get_ocr_area_select_ocr_gamepad() -> str:
+    if not get_ocr_gamepad_hotkeys_enabled():
+        return ""
+    return _get_ocr_hotkey_value("areaSelectOcrGamepad", "")
+
+
+def get_ocr_add_area_ocr_hotkey() -> str:
+    return _get_ocr_hotkey_value("addAreaOcrHotkey", "Alt+Shift+N")
+
+
+def get_ocr_add_area_ocr_gamepad() -> str:
+    if not get_ocr_gamepad_hotkeys_enabled():
+        return ""
+    return _get_ocr_hotkey_value("addAreaOcrGamepad", "")
+
+
+def get_ocr_whole_window_ocr_hotkey() -> str:
+    return _get_ocr_hotkey_value("wholeWindowOcrHotkey", "Ctrl+Shift+W")
+
+
+def get_ocr_whole_window_ocr_gamepad() -> str:
+    if not get_ocr_gamepad_hotkeys_enabled():
+        return ""
+    return _get_ocr_hotkey_value("wholeWindowOcrGamepad", "")
 
 
 def get_ocr_global_pause_hotkey() -> str:
-    return str(_get_ocr_value("globalPauseHotkey", "Ctrl+Shift+P") or "Ctrl+Shift+P")
+    return _get_ocr_hotkey_value("globalPauseHotkey", "Ctrl+Shift+P")
 
 
-def get_ocr_send_to_clipboard() -> bool:
-    return bool(_get_ocr_value("sendToClipboard", False))
+def get_ocr_global_pause_gamepad() -> str:
+    if not get_ocr_gamepad_hotkeys_enabled():
+        return ""
+    return _get_ocr_hotkey_value("globalPauseGamepad", "")
+
+
+def get_ocr_send_to_clipboard(source: str | None = None) -> bool:
+    explicit_value = _get_ocr_value(_get_send_to_clipboard_key_for_source(source), None)
+    if isinstance(explicit_value, bool):
+        return explicit_value
+
+    if _get_ocr_value("sendToClipboard", False) is True:
+        return True
+
+    return _get_send_to_clipboard_key_for_source(source) == "send_to_clipboard_area_select"
 
 
 def get_ocr_scan_rate() -> float:
@@ -375,6 +587,19 @@ def get_ocr_scan_rate() -> float:
         return 0.5
 
 
+def get_ocr_wgc_capture_fps() -> int:
+    scan_rate = get_ocr_scan_rate()
+    if not math.isfinite(scan_rate):
+        scan_rate = 0.5
+    if scan_rate <= 0:
+        return MAX_WGC_CAPTURE_FPS
+
+    return normalize_wgc_capture_fps(
+        math.ceil(1 / scan_rate),
+        MAX_WGC_CAPTURE_FPS,
+    )
+
+
 def get_ocr_requires_open_window() -> bool:
     return bool(_get_ocr_value("requiresOpenWindow", False))
 
@@ -387,14 +612,125 @@ def get_ocr_last_window_selected() -> str:
     return str(_get_ocr_value("lastWindowSelected", "") or "")
 
 
-def get_ocr_keep_newline() -> bool:
+def get_ocr_base_scale() -> float:
+    try:
+        value = float(_get_ocr_value("base_scale", 0.75))
+        # Clamp to a sensible range to prevent accidental misconfigurations
+        return max(0.1, min(1.0, value))
+    except (TypeError, ValueError):
+        return 0.75
+
+
+def get_ocr_keep_newline(source: str | None = None) -> bool:
+    explicit_value = _get_ocr_value(_get_keep_newline_key_for_source(source), None)
+    if isinstance(explicit_value, bool):
+        return explicit_value
     if not _is_advanced_mode():
         return True
     return bool(_get_ocr_value("keep_newline", False))
 
 
+def get_ocr_duplicate_similarity_threshold() -> int:
+    return _get_ocr_int_value("duplicate_similarity_threshold", 80, min_value=0, max_value=100)
+
+
+def get_ocr_change_detection_threshold() -> int:
+    return _get_ocr_int_value("change_detection_threshold", 20, min_value=0, max_value=100)
+
+
+def get_ocr_evolving_prefix_similarity_threshold() -> int:
+    return _get_ocr_int_value("evolving_prefix_similarity_threshold", 85, min_value=0, max_value=100)
+
+
+def get_ocr_truncation_compare_threshold_min() -> int:
+    return _get_ocr_int_value("truncation_compare_threshold_min", 70, min_value=0, max_value=100)
+
+
+def get_ocr_truncation_strict_threshold_min() -> int:
+    return _get_ocr_int_value("truncation_strict_threshold_min", 75, min_value=0, max_value=100)
+
+
+def get_ocr_truncation_similarity_margin() -> int:
+    return _get_ocr_int_value("truncation_similarity_margin", 15, min_value=0, max_value=100)
+
+
+def get_ocr_truncation_min_length() -> int:
+    return _get_ocr_int_value("truncation_min_length", 8, min_value=1, max_value=1000)
+
+
+def get_ocr_truncation_min_ratio_percent() -> int:
+    return _get_ocr_int_value("truncation_min_ratio_percent", 25, min_value=0, max_value=100)
+
+
+def get_ocr_subset_chunk_min_length() -> int:
+    return _get_ocr_int_value("subset_chunk_min_length", 5, min_value=1, max_value=1000)
+
+
+def get_ocr_matching_block_short_chunk_char_limit() -> int:
+    return _get_ocr_int_value("matching_block_short_chunk_char_limit", 4, min_value=1, max_value=1000)
+
+
+def get_ocr_matching_block_small_chunk_min_size() -> int:
+    return _get_ocr_int_value("matching_block_small_chunk_min_size", 1, min_value=1, max_value=1000)
+
+
+def get_ocr_matching_block_default_min_size() -> int:
+    return _get_ocr_int_value("matching_block_default_min_size", 2, min_value=1, max_value=1000)
+
+
+def get_ocr_subset_coverage_floor_percent() -> int:
+    return _get_ocr_int_value("subset_coverage_floor_percent", 80, min_value=0, max_value=100)
+
+
+def get_ocr_subset_coverage_ceiling_percent() -> int:
+    return _get_ocr_int_value("subset_coverage_ceiling_percent", 95, min_value=0, max_value=100)
+
+
+def get_ocr_subset_coverage_threshold_offset() -> int:
+    return _get_ocr_int_value("subset_coverage_threshold_offset", 5, min_value=0, max_value=100)
+
+
+def get_ocr_subset_longest_block_min_chars() -> int:
+    return _get_ocr_int_value("subset_longest_block_min_chars", 2, min_value=1, max_value=1000)
+
+
+def get_ocr_subset_longest_block_divisor() -> int:
+    return _get_ocr_int_value("subset_longest_block_divisor", 4, min_value=1, max_value=1000)
+
+
+def get_ocr_obs_capture_preprocess_mode() -> str:
+    raw_value = str(_get_ocr_value("obs_capture_preprocess", "none") or "none").strip().lower()
+    aliases = {
+        "off": "none",
+        "false": "none",
+        "0": "none",
+        "gray": "grayscale",
+        "greyscale": "grayscale",
+        "grayscale": "grayscale",
+        "grayscale_unsharp": "grayscale_unsharp",
+        "grayscale-sharpened": "grayscale_unsharp",
+        "grayscale_sharpened": "grayscale_unsharp",
+        "enhanced": "grayscale_unsharp",
+        "sharpen": "grayscale_unsharp",
+    }
+    normalized = aliases.get(raw_value, raw_value)
+    if normalized not in {"none", "grayscale", "grayscale_unsharp"}:
+        return "none"
+    return normalized
+
+
 def get_ocr_use_obs_as_source() -> bool:
     return bool(_get_ocr_value("useObsAsOCRSource", True))
+
+
+def get_ocr_compact_boxes() -> bool:
+    # Pack OCR crop rectangles together (removing transparent dead space) before
+    # running detection. Opt-in; off by default so behaviour is unchanged.
+    return bool(_get_ocr_value("compactBoxes", False))
+
+
+def get_ocr_compact_boxes_gap() -> int:
+    return _get_ocr_int_value("compactBoxesGap", 12, min_value=0, max_value=512)
 
 
 def get_furigana_filter_sensitivity() -> int:

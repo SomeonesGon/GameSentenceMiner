@@ -1,0 +1,58 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  renderPrereleaseBody,
+  renderStableReleaseBody,
+} from "./render-release-body.mjs";
+
+test("renderStableReleaseBody includes only user-facing downloads", () => {
+  const body = renderStableReleaseBody({
+    repo: "bpwhelan/GameSentenceMiner",
+    version: "2026.4.2",
+  });
+
+  assert.match(body, /\| Windows \| \[GameSentenceMiner-Setup-2026\.4\.2\.exe\]/);
+  assert.match(
+    body,
+    /\| Windows \(unpacked\) \| \[GameSentenceMiner-2026\.4\.2-win-unpacked\.zip\]/
+  );
+  assert.match(body, /\| Linux \| \[GameSentenceMiner-2026\.4\.2\.AppImage\]/);
+  assert.match(body, /\| macOS \(Apple Silicon\) \| \[GameSentenceMiner-2026\.4\.2-arm64\.dmg\]/);
+  assert.doesNotMatch(body, /x64\.dmg/);
+  assert.match(body, /Intel Mac builds are no longer provided\./);
+});
+
+test("renderPrereleaseBody warns users away from prereleases", () => {
+  const body = renderPrereleaseBody({
+    repo: "bpwhelan/GameSentenceMiner",
+    version: "2026.4.3-beta.1",
+  });
+
+  assert.match(body, /\*\*Development prerelease\*\*/);
+  assert.match(body, /not the latest stable release/);
+  assert.match(body, /should only be downloaded if you know what you are doing/);
+  assert.match(
+    body,
+    /https:\/\/github\.com\/bpwhelan\/GameSentenceMiner\/releases\/latest/
+  );
+  assert.match(body, /\| Windows \| \[GameSentenceMiner-Setup-2026\.4\.3-beta\.1\.exe\]/);
+  assert.match(
+    body,
+    /\| Windows \(unpacked\) \| \[GameSentenceMiner-2026\.4\.3-beta\.1-win-unpacked\.zip\]/
+  );
+});
+
+test("renderStableReleaseBody appends bundled changelog with release image URLs", () => {
+  const body = renderStableReleaseBody({
+    repo: "bpwhelan/GameSentenceMiner",
+    version: "2026.6.15",
+  });
+
+  assert.match(body, /## What's Changed/);
+  assert.match(body, /Desktop Update Notes/);
+  assert.match(
+    body,
+    /https:\/\/github\.com\/bpwhelan\/GameSentenceMiner\/releases\/download\/v2026\.6\.15\/changelog-assets-2026\.6\.15-2026\.6\.15-gsm-ready\.png/
+  );
+});

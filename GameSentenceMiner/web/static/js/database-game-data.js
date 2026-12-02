@@ -1,11 +1,15 @@
 // Database Game Data Management Functions
-// Dependencies: shared.js (provides escapeHtml, openModal, closeModal), database-helpers.js (provides formatReleaseDate), database-popups.js
+// Dependencies: shared.js (provides escapeHtml, openModal, closeModal), database-helpers.js (provides formatReleaseDate, formatGameDifficultyLabel), database-popups.js
 
 // Global variables for game data management
 let currentGames = [];
 let currentGameForSearch = null;
 let selectedJitenGame = null;
 let jitenSearchResults = []; // Global storage for search results
+
+function getDifficultyDisplayLabel(game) {
+    return formatGameDifficultyLabel(game);
+}
 
 /**
  * Load games for the Link Games tab (data management)
@@ -85,6 +89,7 @@ function renderGamesList(games, filter = 'all') {
         filteredGames.forEach(game => {
             const gameItem = document.createElement('div');
             gameItem.className = 'game-data-item';
+            const difficultyDisplay = getDifficultyDisplayLabel(game);
             
             // Create status indicators
             const statusIndicators = [];
@@ -115,7 +120,7 @@ function renderGamesList(games, filter = 'all') {
                         ${game.title_romaji ? `<p class="game-title-rom">${escapeHtml(game.title_romaji)}</p>` : ''}
                         <div class="game-type-difficulty">
                             ${game.type ? `<span class="game-type">${escapeHtml(game.type)}</span>` : ''}
-                            ${game.difficulty ? `<span class="game-difficulty">Difficulty: ${game.difficulty}</span>` : ''}
+                            ${difficultyDisplay ? `<span class="game-difficulty">Difficulty: ${escapeHtml(difficultyDisplay)}</span>` : ''}
                         </div>
                     </div>
                     <div class="game-status">
@@ -126,15 +131,15 @@ function renderGamesList(games, filter = 'all') {
                 <div class="game-stats">
                     <span class="stat-item">${game.line_count.toLocaleString()} lines</span>
                     <span class="stat-item">${game.mined_character_count.toLocaleString()} read</span>
-                    ${game.jiten_character_count > 0 ? `<span class="stat-item">Total: ${game.jiten_character_count.toLocaleString()} chars (${((game.mined_character_count / game.jiten_character_count) * 100).toFixed(1)}%)</span>` : ''}
+                    ${game.jiten_character_count > 0 ? `<span class="stat-item">Total: ${game.jiten_character_count.toLocaleString()} chars (${(Math.min(100, (game.mined_character_count / game.jiten_character_count) * 100)).toFixed(1)}%)</span>` : ''}
                     <span class="stat-item">Started: ${startDate}</span>
                     <span class="stat-item">Last: ${lastPlayed}</span>
                     ${game.release_date ? `<span class="stat-item">Released: ${formatReleaseDate(game.release_date)}</span>` : ''}
                 </div>
                 ` : ''}
                 <div class="game-actions">
-                    ${!game.is_linked ? `<button class="action-btn primary jiten-search-btn" data-game-id="${game.id}" data-title="${escapeHtml(game.title_original)}">🔍 Search</button>` : ''}
-                    ${game.is_linked ? `<button class="action-btn warning repull-jiten-btn" data-game-id="${game.id}" data-title="${escapeHtml(game.title_original)}">🔄 Repull</button>` : ''}
+                    ${!game.is_linked ? `<button class="action-btn primary jiten-search-btn" data-game-id="${game.id}" data-title="${escapeHtml(game.title_original)}">🔍 Find Game Info</button>` : ''}
+                    ${game.is_linked ? `<button class="action-btn warning repull-jiten-btn" data-game-id="${game.id}" data-title="${escapeHtml(game.title_original)}">🔄 Refresh Game Info</button>` : ''}
                     <button class="action-btn edit-game-btn" data-game-id="${game.id}">📝 Edit</button>
                     ${!game.completed ? `<button class="action-btn success mark-complete-btn" data-game-id="${game.id}">🏁 Mark Complete</button>` : ''}
                 </div>
@@ -214,6 +219,7 @@ async function loadGamesForManagement() {
             games.forEach(game => {
                 const gameItem = document.createElement('div');
                 gameItem.className = 'manage-game-item';
+                const difficultyDisplay = getDifficultyDisplayLabel(game);
                 
                 // Create status indicators
                 const statusIndicators = [];
@@ -244,7 +250,7 @@ async function loadGamesForManagement() {
                             ${game.title_romaji ? `<p class="game-title-rom">${escapeHtml(game.title_romaji)}</p>` : ''}
                             <div class="game-type-difficulty">
                                 ${game.type ? `<span class="game-type">${escapeHtml(game.type)}</span>` : ''}
-                                ${game.difficulty ? `<span class="game-difficulty">Difficulty: ${game.difficulty}</span>` : ''}
+                                ${difficultyDisplay ? `<span class="game-difficulty">Difficulty: ${escapeHtml(difficultyDisplay)}</span>` : ''}
                             </div>
                         </div>
                         <div class="game-status">
@@ -255,17 +261,18 @@ async function loadGamesForManagement() {
                     <div class="game-stats">
                         <span class="stat-item">${game.line_count.toLocaleString()} lines</span>
                         <span class="stat-item">${game.mined_character_count.toLocaleString()} read</span>
-                        ${game.jiten_character_count > 0 ? `<span class="stat-item">Total: ${game.jiten_character_count.toLocaleString()} chars (${((game.mined_character_count / game.jiten_character_count) * 100).toFixed(1)}%)</span>` : ''}
+                        ${game.jiten_character_count > 0 ? `<span class="stat-item">Total: ${game.jiten_character_count.toLocaleString()} chars (${(Math.min(100, (game.mined_character_count / game.jiten_character_count) * 100)).toFixed(1)}%)</span>` : ''}
                         <span class="stat-item">Started: ${startDate}</span>
                         <span class="stat-item">Last: ${lastPlayed}</span>
                         ${game.release_date ? `<span class="stat-item">Released: ${formatReleaseDate(game.release_date)}</span>` : ''}
                     </div>
                     ` : ''}
                     <div class="individual-game-actions">
+                        <button class="action-btn" onclick="archiveGame('${game.id}')">🗄️ Archive Game</button>
                         ${game.is_linked ? `<button class="action-btn unlink-btn" onclick="openIndividualGameUnlinkModal('${game.id}', '${escapeHtml(game.title_original)}', ${game.line_count}, ${game.mined_character_count})">🔗 Unlink Game</button>` : ''}
                         <button class="action-btn delete-lines-btn" onclick="openIndividualGameDeleteModal('${game.id}', '${escapeHtml(game.title_original)}', ${game.line_count}, ${game.mined_character_count})">🗑️ Delete Game Lines</button>
-                        ${!game.is_linked ? `<button class="action-btn primary" onclick="openJitenSearch('${game.id}', '${escapeHtml(game.title_original)}')">🔍 Search</button>` : ''}
-                        ${game.is_linked ? `<button class="action-btn warning" onclick="repullJitenData('${game.id}', '${escapeHtml(game.title_original)}')">🔄 Repull</button>` : ''}
+                        ${!game.is_linked ? `<button class="action-btn primary" onclick="openJitenSearch('${game.id}', '${escapeHtml(game.title_original)}')">🔍 Find Game Info</button>` : ''}
+                        ${game.is_linked ? `<button class="action-btn warning" onclick="repullJitenData('${game.id}', '${escapeHtml(game.title_original)}')">🔄 Refresh Game Info</button>` : ''}
                         <button class="action-btn" onclick="editGame('${game.id}')">📝 Edit</button>
                         ${!game.completed ? `<button class="action-btn success" onclick="markGameCompleted('${game.id}')">🏁 Mark Complete</button>` : ''}
                     </div>

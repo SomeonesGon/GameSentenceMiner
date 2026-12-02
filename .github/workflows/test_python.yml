@@ -2,6 +2,9 @@ name: Test Python App
 
 on:
   push:
+    branches:
+      - main
+      - develop
   pull_request:
   workflow_dispatch:
 
@@ -22,7 +25,7 @@ jobs:
           - ubuntu-latest
           - macos-15
         python-version:
-          - "3.13"
+          - "3.13.2"
 
     env:
       PYTHONUTF8: "1"
@@ -32,25 +35,52 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache native Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/gsm-native -> native/gsm-native/target
+
       - name: Install uv
         uses: astral-sh/setup-uv@v5
         with:
+          version: "0.13.4"
           python-version: ${{ matrix.python-version }}
           enable-cache: true
 
       - name: Show Python and uv versions
         run: |
           uv --version
-          uv run python --version
+          uv python find
+
+      - name: Verify dependency lock
+        run: uv lock --check
 
       - name: Sync dependencies (project + dev)
-        run: uv sync --extra dev
+        run: uv sync --frozen --extra dev
+
+      - name: Verify installed dependency consistency
+        run: uv run --frozen python -m pip check
+
+      - name: Install ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+
+      - name: Install ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg-full --no-progress -y
+
+      # - name: Check Python formatting
+      #   run: uv run ruff format --check GameSentenceMiner tests scripts
 
       - name: Install virtual display dependencies (Ubuntu)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            ffmpeg \
             xvfb \
             libportaudio2 \
             portaudio19-dev \
@@ -73,19 +103,19 @@ jobs:
 
       - name: Run all pytest tests (Linux)
         if: runner.os == 'Linux'
-        run: xvfb-run -a uv run pytest -ra
+        run: xvfb-run -a uv run --frozen pytest -ra
 
       - name: Run all pytest tests (non-Linux)
         if: runner.os != 'Linux'
-        run: uv run pytest -ra
+        run: uv run --frozen pytest -ra
 
       - name: Smoke test Python app entrypoint (Linux)
         if: runner.os == 'Linux'
-        run: xvfb-run -a uv run python -m GameSentenceMiner.gsm --help
+        run: xvfb-run -a uv run --frozen python -m GameSentenceMiner.gsm --help
 
       - name: Smoke test Python app entrypoint (non-Linux)
         if: runner.os != 'Linux'
-        run: uv run python -m GameSentenceMiner.gsm --help
+        run: uv run --frozen python -m GameSentenceMiner.gsm --help
 
       - name: Upload pytest artifacts on failure
         if: failure()

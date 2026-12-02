@@ -1,10 +1,11 @@
-import {exec, execFile} from "child_process";
+import {execFile} from "child_process";
 import {readdirSync} from "fs";
 import {join, resolve} from "path";
 import {isMainThread, parentPort, Worker} from "worker_threads";
 import {
     getAgentPath,
     getAgentScriptsPath,
+    getLaunchAgentMinimized,
     getLastSteamGameLaunched,
     getLastYuzuGameLaunched,
     getLaunchVNOnStart,
@@ -21,9 +22,10 @@ import {
 } from "../store.js";
 import {BrowserWindow, ipcMain, dialog} from "electron";
 import path from "path";
-import {getAssetsDir} from "../util.js";
+import { getAssetsDir, getSecureWebPreferences } from "../util.js";
 import {isQuitting, mainWindow} from "../main.js";
 import {ObsScene} from "./obs.js";
+import { findAgentScriptById } from "../agent_script_resolver.js";
 
 export let yuzuWindow: BrowserWindow | null = null;
 
@@ -77,13 +79,7 @@ function launchYuzu(romPath: string): number | null {
  * Find the agent script that matches the game ID.
  */
 function findAgentScript(gameId: string): string | null {
-    const files = readdirSync(getAgentScriptsPath());
-    for (const file of files) {
-        if (file.includes(gameId) && file.endsWith(".js")) {
-            return join(getAgentScriptsPath(), file);
-        }
-    }
-    return null;
+    return findAgentScriptById(getAgentScriptsPath(), gameId);
 }
 
 /**
@@ -98,7 +94,9 @@ function runAgentScript(gameId: string, yuzuPid: number) {
 
     const command = `"${getAgentPath()}" --script="${agentScript}" --pname=${yuzuPid}`;
     console.log(`Running agent script: ${command}`);
-    exec(command);
+    execFile(getAgentPath(), [`--script=${agentScript}`, `--pname=${yuzuPid}`], { windowsHide: getLaunchAgentMinimized() }, (error) => {
+        if (error) console.error('Error running agent script:', error);
+    });
 }
 
 /**
@@ -159,11 +157,9 @@ export function openYuzuWindow() {
     yuzuWindow = new BrowserWindow({
         width: 800,
         height: 600,
-        webPreferences: {
-            nodeIntegration: true,
-            contextIsolation: false,
-            devTools: true,
-        },
+        minWidth: 800,
+        minHeight: 500,
+        webPreferences: getSecureWebPreferences(),
     });
 
     yuzuWindow.loadFile(path.join(getAssetsDir(), "yuzu.html"));

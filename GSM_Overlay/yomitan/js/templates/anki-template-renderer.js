@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2023-2025  Yomitan Authors
+ * Copyright (C) 2023-2026  Yomitan Authors
  * Copyright (C) 2021-2022  Yomichan Authors
  *
  * This program is free software: you can redistribute it and/or modify
@@ -149,11 +149,22 @@ export class AnkiTemplateRenderer {
     }
 
     /**
+     * Marks a string as safe and not necessary to escape by handlebars.
+     *
+     * https://handlebarsjs.com/api-reference/utilities.html#handlebars-safestring-string
      * @param {string} text
      * @returns {string}
      */
     _safeString(text) {
         return new Handlebars.SafeString(text);
+    }
+
+    /**
+     * @param {string} text
+     * @returns {string}
+     */
+    _escapeExpression(text) {
+        return text.replaceAll('<', '&lt;').replaceAll('>', '&gt;');
     }
 
     // Template helpers
@@ -634,7 +645,7 @@ export class AnkiTemplateRenderer {
             .replaceAll('</rt>', ']') // ruby end
             .replaceAll(/<.*?>/gs, '') // remove all remaining tags
             .replaceAll('<', '&lt;') // escape remaining <
-            .replaceAll('>', '&rt;') // and >
+            .replaceAll('>', '&gt;') // and >
             .replaceAll(/\n+/g, '<br>') // convert newlines into linebreaks and condense newlines
             .replaceAll(/^(\s*<br>\s*|\s)*/g, '') // remove leading linebreaks and whitespace
             .replaceAll('<br>', '<br>\n');
@@ -721,12 +732,12 @@ export class AnkiTemplateRenderer {
     _formatGlossary(args, _context, options) {
         const [dictionary, content] = /** @type {[dictionary: string, content: import('dictionary-data').TermGlossaryContent]} */ (args);
         const data = this._getNoteDataFromOptions(options);
-        if (typeof content === 'string') { return this._safeString(this._stringToMultiLineHtml(content)); }
+        if (typeof content === 'string') { return this._safeString(this._stringToMultiLineHtml(this._escapeExpression(content))); }
         if (!(typeof content === 'object' && content !== null)) { return ''; }
         switch (content.type) {
             case 'image': return this._formatGlossaryImage(content, dictionary, data);
             case 'structured-content': return this._formatStructuredContent(content, dictionary, data);
-            case 'text': return this._safeString(this._stringToMultiLineHtml(content.text));
+            case 'text': return this._safeString(this._stringToMultiLineHtml(this._escapeExpression(content.text)));
         }
         return '';
     }
@@ -761,7 +772,7 @@ export class AnkiTemplateRenderer {
     _formatGlossaryPlain(args, _context, options) {
         const [dictionary, content] = /** @type {[dictionary: string, content: import('dictionary-data').TermGlossaryContent]} */ (args);
         const data = this._getNoteDataFromOptions(options);
-        if (typeof content === 'string') { return this._safeString(content); }
+        if (typeof content === 'string') { return this._safeString(this._escapeExpression(content)); }
         if (!(typeof content === 'object' && content !== null)) { return ''; }
         const structuredContentGenerator = this._createStructuredContentGenerator(data);
         switch (content.type) {
@@ -775,7 +786,7 @@ export class AnkiTemplateRenderer {
                     return node !== null ? this._getStructuredContentText(node) : '';
                 }
             }
-            case 'text': return this._safeString(content.text);
+            case 'text': return this._safeString(this._escapeExpression(content.text));
         }
         return '';
     }
@@ -787,8 +798,8 @@ export class AnkiTemplateRenderer {
     _extractGlossaryStructuredContentRecursive(content) {
         /** @type {import('structured-content.js').Content[]} */
         const extractedContent = [];
-        while (content.length > 0) {
-            const structuredContent = content.shift();
+        for (let i = 0; i < content.length; i++) {
+            const structuredContent = content[i];
             if (Array.isArray(structuredContent)) {
                 extractedContent.push(...this._extractGlossaryStructuredContentRecursive(structuredContent));
             } else if (typeof structuredContent === 'object' && structuredContent) {
@@ -807,6 +818,32 @@ export class AnkiTemplateRenderer {
     }
 
     /**
+     * @param {import('structured-content.js').Content[]} content
+     * @param {StructuredContentGenerator} structuredContentGenerator
+     * @returns {string[]}
+     */
+    _convertGlossaryStructuredContentRecursive(content, structuredContentGenerator) {
+        /** @type {string[]} */
+        const rawGlossaryContent = [];
+        for (let i = 0; i < content.length; i++) {
+            const structuredGloss = content[i];
+            if (typeof structuredGloss === 'string') {
+                rawGlossaryContent.push(structuredGloss);
+            } else if (Array.isArray(structuredGloss)) {
+                rawGlossaryContent.push(...this._convertGlossaryStructuredContentRecursive(structuredGloss, structuredContentGenerator));
+            } else if (typeof structuredGloss === 'object' && structuredGloss.content) {
+                if (structuredGloss.tag === 'ruby') {
+                    const node = structuredContentGenerator.createStructuredContent(structuredGloss.content, '');
+                    rawGlossaryContent.push(node !== null ? this._getStructuredContentText(node) : '');
+                    continue;
+                }
+                rawGlossaryContent.push(...this._convertGlossaryStructuredContentRecursive([structuredGloss.content], structuredContentGenerator));
+            }
+        }
+        return rawGlossaryContent;
+    }
+
+    /**
      * @param {import('dictionary-data').TermGlossaryStructuredContent} content
      * @param {StructuredContentGenerator} structuredContentGenerator
      * @returns {string[]}
@@ -816,23 +853,7 @@ export class AnkiTemplateRenderer {
         const glossaryContentQueue = this._extractGlossaryStructuredContentRecursive([content.content]);
 
         /** @type {string[]} */
-        const rawGlossaryContent = [];
-        while (glossaryContentQueue.length > 0) {
-            const structuredGloss = glossaryContentQueue.shift();
-            if (typeof structuredGloss === 'string') {
-                rawGlossaryContent.push(structuredGloss);
-            } else if (Array.isArray(structuredGloss)) {
-                glossaryContentQueue.push(...structuredGloss);
-            } else if (typeof structuredGloss === 'object' && structuredGloss.content) {
-                if (structuredGloss.tag === 'ruby') {
-                    const node = structuredContentGenerator.createStructuredContent(structuredGloss.content, '');
-                    rawGlossaryContent.push(node !== null ? this._getStructuredContentText(node) : '');
-                    continue;
-                }
-                glossaryContentQueue.push(structuredGloss.content);
-            }
-        }
-        return rawGlossaryContent;
+        return this._convertGlossaryStructuredContentRecursive(glossaryContentQueue, structuredContentGenerator);
     }
 
     /**

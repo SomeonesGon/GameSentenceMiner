@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2023-2025  Yomitan Authors
+ * Copyright (C) 2023-2026  Yomitan Authors
  * Copyright (C) 2019-2022  Yomichan Authors
  *
  * This program is free software: you can redistribute it and/or modify
@@ -26,6 +26,8 @@ import {anyNodeMatchesSelector, everyNodeMatchesSelector, getActiveModifiers, ge
 import {TextSourceElement} from '../dom/text-source-element.js';
 
 const SCAN_RESOLUTION_EXCLUDED_LANGUAGES = new Set(['ja', 'zh', 'yue', 'ko']);
+const KEYBOARD_MODIFIER_SET = new Set(['alt', 'ctrl', 'meta', 'shift']);
+const GSM_GAMEPAD_NAVIGATION_EVENT_TYPE = 'gsm-gamepad-navigation-active';
 
 /**
  * @augments EventDispatcher<import('text-scanner').Events>
@@ -45,6 +47,7 @@ export class TextScanner extends EventDispatcher {
         searchOnClick = false,
         searchOnClickOnly = false,
         textSourceGenerator,
+        browser = null,
     }) {
         super();
         /** @type {import('../comm/api.js').API} */
@@ -78,6 +81,8 @@ export class TextScanner extends EventDispatcher {
         this._touchExcludeSelector = null;
         /** @type {?string} */
         this._language = null;
+        /** @type {?import('environment').Browser} */
+        this._browser = browser;
 
         /** @type {?import('text-scanner').InputInfo} */
         this._inputInfoCurrent = null;
@@ -176,6 +181,12 @@ export class TextScanner extends EventDispatcher {
         this._userHasNotSelectedAnythingManually = true;
         /** @type {boolean} */
         this._isMouseOverText = false;
+        /** @type {boolean} */
+        this._gsmGamepadNavigationActive = false;
+        /** @type {number} */
+        this._gsmNoMatchingInputLogTime = 0;
+        /** @type {?boolean} */
+        this._gsmMagpiePopupMouseCaptured = null;
     }
 
     /** @type {boolean} */
@@ -252,6 +263,7 @@ export class TextScanner extends EventDispatcher {
         this._enabledValue = value;
 
         if (value) {
+            this._syncGsmGamepadNavigationActiveFromDom();
             this._hookEvents();
             this._userHasNotSelectedAnythingManually = this._computeUserHasNotSelectedAnythingManually();
         }
@@ -295,7 +307,7 @@ export class TextScanner extends EventDispatcher {
             this._scanLength = scanLength;
         }
         if (typeof layoutAwareScan === 'boolean') {
-            this._layoutAwareScan = false; // force layoutAwareScan to false due weird behavior
+            this._layoutAwareScan = false;
         }
         if (typeof preventMiddleMouseOnPage === 'boolean') {
             this._preventMiddleMouseOnPage = preventMiddleMouseOnPage;
@@ -317,7 +329,7 @@ export class TextScanner extends EventDispatcher {
         }
         if (typeof sentenceParsingOptions === 'object' && sentenceParsingOptions !== null) {
             let {scanExtent, terminationCharacterMode, terminationCharacters} = sentenceParsingOptions;
-            terminationCharacterMode = "newlines" // force to newlines to get everything
+            terminationCharacterMode = 'newlines'; // force to newlines to get everything
             if (typeof scanExtent === 'number') {
                 this._sentenceScanExtent = scanExtent;
             }
@@ -446,6 +458,28 @@ export class TextScanner extends EventDispatcher {
     async search(textSource, inputDetail, showEmpty = false, disallowExpandStartOffset = false) {
         const inputInfo = this._createInputInfo(null, 'script', 'script', true, [], [], inputDetail);
         await this._search(textSource, this._searchTerms, this._searchKanji, inputInfo, showEmpty, disallowExpandStartOffset);
+    }
+
+    /**
+     * Performs a search at a specific point.
+     * @param {number} x
+     * @param {number} y
+     * @param {import('text-scanner').InputInfoDetail?} [inputDetail]
+     */
+    async searchAtPoint(x, y, inputDetail) {
+        const inputInfo = this._createInputInfo(null, 'mouse', 'click', false, [], [], inputDetail);
+        await this._searchAt(x, y, inputInfo);
+    }
+
+    /**
+     * Performs a search from an already-resolved text source. This preserves the
+     * click lookup behavior without using coordinate hit testing.
+     * @param {import('text-source').TextSource} textSource
+     * @param {import('text-scanner').InputInfoDetail?} [inputDetail]
+     */
+    async searchAtTextSource(textSource, inputDetail) {
+        const inputInfo = this._createInputInfo(null, 'mouse', 'click', false, [], [], inputDetail);
+        await this._search(textSource, this._searchTerms, this._searchKanji, inputInfo);
     }
 
     // Private
@@ -612,10 +646,102 @@ export class TextScanner extends EventDispatcher {
     }
 
     /**
+     * @returns {boolean}
+     */
+    _isGsmGamepadDebugEnabled() {
+        if (typeof document !== 'undefined') {
+            const {documentElement} = document;
+            if (documentElement !== null && documentElement.dataset.gsmGamepadDebug === 'true') {
+                return true;
+            }
+        }
+        return typeof window !== 'undefined' && window.gsmGamepadDebug === true;
+    }
+
+    /**
+     * @param {boolean} active
+     * @param {string} source
+     */
+    _setGsmGamepadNavigationActive(active, source) {
+        const nextActive = active === true;
+        if (this._gsmGamepadNavigationActive === nextActive) { return; }
+        this._gsmGamepadNavigationActive = nextActive;
+        console.info(`[GSM][TextScanner] controller navigation ${nextActive ? 'ON' : 'OFF'} (${source})`);
+    }
+
+    /**
+     * @returns {boolean}
+     */
+    _syncGsmGamepadNavigationActiveFromDom() {
+        let nextActive = false;
+        if (typeof document !== 'undefined') {
+            const {documentElement} = document;
+            if (documentElement !== null && documentElement.dataset.gsmGamepadNavigationActive === 'true') {
+                nextActive = true;
+            }
+        }
+        if (!nextActive && typeof window !== 'undefined' && window.gsmGamepadNavigationActive === true) {
+            nextActive = true;
+        }
+        this._setGsmGamepadNavigationActive(nextActive, 'dom');
+        return this._gsmGamepadNavigationActive;
+    }
+
+    /**
+     * @param {MessageEvent} event
+     */
+    _onGsmGamepadNavigationMessage(event) {
+        const data = event?.data;
+        if (typeof data !== 'object' || data === null) { return; }
+        if (data.type !== GSM_GAMEPAD_NAVIGATION_EVENT_TYPE) { return; }
+        this._setGsmGamepadNavigationActive(data.active === true, 'postMessage');
+    }
+
+    /**
+     * @param {Event} event
+     */
+    _onGsmGamepadNavigationEvent(event) {
+        const detail = /** @type {{active?: boolean}|undefined} */ (event instanceof CustomEvent ? event.detail : void 0);
+        this._setGsmGamepadNavigationActive(detail?.active === true, 'custom-event');
+    }
+
+    /**
+     * @param {string} modifier
+     * @returns {boolean}
+     */
+    _isKeyboardModifier(modifier) {
+        return KEYBOARD_MODIFIER_SET.has(modifier);
+    }
+
+    /**
+     * @returns {boolean}
+     */
+    _areGsmScanModifiersDisabled() {
+        return this._syncGsmGamepadNavigationActiveFromDom();
+    }
+
+    /**
+     * @param {KeyboardEvent|PointerEvent|TouchEvent} event
+     * @returns {{modifiers: import('input').Modifier[], modifierKeys: import('input').ModifierKey[]}}
+     */
+    _getEffectiveInputModifiers(event) {
+        const modifiers = getActiveModifiersAndButtons(event);
+        const modifierKeys = getActiveModifiers(event);
+        if (!this._areGsmScanModifiersDisabled()) {
+            return {modifiers, modifierKeys};
+        }
+
+        return {
+            modifiers: modifiers.filter((modifier) => !this._isKeyboardModifier(modifier)),
+            modifierKeys: [],
+        };
+    }
+
+    /**
      * @param {KeyboardEvent} e
      */
     _onKeyDown(e) {
-        const modifiers = getActiveModifiers(e);
+        const {modifierKeys: modifiers} = this._getEffectiveInputModifiers(e);
         if (this._lastMouseMove !== null && modifiers.length > 0 && this._modifierKeySet(modifiers)) {
             if (this._inputtingText()) { return; }
             const syntheticMousePointerEvent = new PointerEvent(this._lastMouseMove.type, {
@@ -732,8 +858,7 @@ export class TextScanner extends EventDispatcher {
 
         if (preventNextClickScan) { return; }
 
-        const modifiers = getActiveModifiersAndButtons(e);
-        const modifierKeys = getActiveModifiers(e);
+        const {modifiers, modifierKeys} = this._getEffectiveInputModifiers(e);
         const inputInfo = this._createInputInfo(null, 'mouse', 'click', false, modifiers, modifierKeys);
         void this._searchAt(e.clientX, e.clientY, inputInfo);
     }
@@ -783,7 +908,7 @@ export class TextScanner extends EventDispatcher {
 
         const languageNotNull = this._language !== null ? this._language : '';
         const selection = window.getSelection();
-        if (selection !== null && isPointInSelection(x, y, selection, languageNotNull)) {
+        if (selection !== null && isPointInSelection(x, y, selection, languageNotNull, this._browser)) {
             return;
         }
 
@@ -943,12 +1068,52 @@ export class TextScanner extends EventDispatcher {
      */
     _onMousePointerMove(e) {
         this._scanTimerClear();
+        if (this._isGsmMagpiePopupMouseSuppressed()) {
+            this._lastMouseMove = null;
+            return;
+        }
         this._lastMouseMove = e;
 
         const inputInfo = this._getMatchingInputGroupFromEvent('mouse', 'mouseMove', e);
         if (inputInfo === null) { return; }
 
         void this._searchAtFromMouseMove(e.clientX, e.clientY, inputInfo);
+    }
+
+    /**
+     * @returns {boolean}
+     */
+    _isGsmMagpiePopupMouseSuppressed() {
+        if (typeof window === 'undefined' || window === window.top) { return false; }
+        // New Electron popup frames wait for the root's state reply. Their
+        // extension origin prevents reading the overlay DOM directly.
+        return this._gsmMagpiePopupMouseCaptured ?? /Electron\//.test(navigator.userAgent);
+    }
+
+    /**
+     * @param {MessageEvent<unknown>} event
+     */
+    _onGsmMagpiePointerState(event) {
+        if (event.source !== window.top) { return; }
+        const data = /** @type {{type?: unknown, captured?: unknown}|null} */ (event.data);
+        if (data?.type !== 'gsm-magpie-pointer-state' || typeof data.captured !== 'boolean') { return; }
+        this._gsmMagpiePopupMouseCaptured = data.captured;
+        if (data.captured) {
+            this._scanTimerClear();
+            this._lastMouseMove = null;
+        }
+    }
+
+    /** */
+    _requestGsmMagpiePointerState() {
+        if (typeof window === 'undefined' || window === window.top) { return; }
+        this._eventListeners.addEventListener(window, 'message', this._onGsmMagpiePointerState.bind(this));
+        window.top?.postMessage({type: 'gsm-magpie-pointer-state-request'}, '*');
+        // Non-overlay Electron pages may also embed Yomitan. A missing bridge
+        // should not permanently disable their ordinary popup scanning.
+        setTimeout(() => {
+            if (this._gsmMagpiePopupMouseCaptured === null) { this._gsmMagpiePopupMouseCaptured = false; }
+        }, 1000);
     }
 
     /** */
@@ -1138,10 +1303,12 @@ export class TextScanner extends EventDispatcher {
         }
 
         eventListenerInfos.push(this._getSelectionChangeCheckUserSelectionListener());
+        eventListenerInfos.push(...this._getGsmGamepadStateEventListeners());
 
         for (const args of eventListenerInfos) {
             this._eventListeners.addEventListener(...args);
         }
+        this._requestGsmMagpiePointerState();
     }
 
     /**
@@ -1206,6 +1373,17 @@ export class TextScanner extends EventDispatcher {
      */
     _getSelectionChangeCheckUserSelectionListener() {
         return [document, 'selectionchange', this._onSelectionChangeCheckUserSelection.bind(this)];
+    }
+
+    /**
+     * @returns {import('event-listener-collection').AddEventListenerArgs[]}
+     */
+    _getGsmGamepadStateEventListeners() {
+        if (typeof window === 'undefined') { return []; }
+        return [
+            [window, 'message', this._onGsmGamepadNavigationMessage.bind(this), false],
+            [window, GSM_GAMEPAD_NAVIGATION_EVENT_TYPE, this._onGsmGamepadNavigationEvent.bind(this), false],
+        ];
     }
 
     /**
@@ -1340,6 +1518,7 @@ export class TextScanner extends EventDispatcher {
                 deepContentScan: this._deepContentScan,
                 normalizeCssZoom: this._normalizeCssZoom,
                 language: this._language,
+                browser: this._browser,
             });
             if (textSource !== null) {
                 try {
@@ -1367,14 +1546,16 @@ export class TextScanner extends EventDispatcher {
      * @param {import('text-scanner').InputInfo} inputInfo
      */
     async _searchAtFromMouseMove(x, y, inputInfo) {
-        if (this._pendingLookup) { return; }
+        if (this._pendingLookup || this._isGsmMagpiePopupMouseSuppressed()) { return; }
 
         if (inputInfo.passive && !await this._scanTimerWait()) {
             // Aborted
             return;
         }
 
-        await this._searchAt(x, y, inputInfo);
+        if (!this._isGsmMagpiePopupMouseSuppressed()) {
+            await this._searchAt(x, y, inputInfo);
+        }
     }
 
     /**
@@ -1477,8 +1658,7 @@ export class TextScanner extends EventDispatcher {
      * @returns {?import('text-scanner').InputInfo}
      */
     _getMatchingInputGroupFromEvent(pointerType, eventType, event) {
-        const modifiers = getActiveModifiersAndButtons(event);
-        const modifierKeys = getActiveModifiers(event);
+        const {modifiers, modifierKeys} = this._getEffectiveInputModifiers(event);
         return this._getMatchingInputGroup(pointerType, eventType, modifiers, modifierKeys);
     }
 
@@ -1492,16 +1672,35 @@ export class TextScanner extends EventDispatcher {
     _getMatchingInputGroup(pointerType, eventType, modifiers, modifierKeys) {
         let fallbackIndex = -1;
         const modifiersSet = new Set(modifiers);
+        const keyboardModifiersDisabled = this._areGsmScanModifiersDisabled();
         for (let i = 0, ii = this._inputs.length; i < ii; ++i) {
             const input = this._inputs[i];
             const {include, exclude, types} = input;
+            const include2 = (
+                keyboardModifiersDisabled ?
+                include.filter((modifier) => !this._isKeyboardModifier(modifier)) :
+                include
+            );
+            const exclude2 = (
+                keyboardModifiersDisabled ?
+                exclude.filter((modifier) => !this._isKeyboardModifier(modifier)) :
+                exclude
+            );
             if (!types.has(pointerType)) { continue; }
-            if (this._setHasAll(modifiersSet, include) && (exclude.length === 0 || !this._setHasAll(modifiersSet, exclude))) {
-                if (include.length > 0) {
+            if (this._setHasAll(modifiersSet, include2) && (exclude2.length === 0 || !this._setHasAll(modifiersSet, exclude2))) {
+                if (include2.length > 0) {
                     return this._createInputInfo(input, pointerType, eventType, false, modifiers, modifierKeys);
                 } else if (fallbackIndex < 0) {
                     fallbackIndex = i;
                 }
+            }
+        }
+
+        if (fallbackIndex < 0 && keyboardModifiersDisabled && this._isGsmGamepadDebugEnabled()) {
+            const now = Date.now();
+            if ((now - this._gsmNoMatchingInputLogTime) > 750) {
+                this._gsmNoMatchingInputLogTime = now;
+                console.debug('[GSM][TextScanner] no matching input while controller mode active', {pointerType, eventType, modifiers, modifierKeys});
             }
         }
 

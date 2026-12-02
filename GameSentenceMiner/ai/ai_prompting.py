@@ -1,11 +1,10 @@
 import logging
 from typing import List, Optional
 
-from GameSentenceMiner.ai.features.character_summary import CharacterSummaryService
-from GameSentenceMiner.ai.service import AIService, snapshot_config
 from GameSentenceMiner.util.config.configuration import (
     AI_GEMINI,
     AI_GROQ,
+    AI_ZAI,
     AI_GSM_CLOUD,
     AI_LM_STUDIO,
     AI_OLLAMA,
@@ -22,6 +21,25 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("groq._base_client").setLevel(logging.WARNING)
 
 
+def _get_ai_service_components():
+    from GameSentenceMiner.ai.service import AIService, snapshot_config
+
+    return AIService, snapshot_config
+
+
+def _get_character_summary_service():
+    from GameSentenceMiner.ai.features.character_summary import CharacterSummaryService
+
+    return CharacterSummaryService
+
+
+def _clip_context(lines, current_line, game_title):
+    """A saved line's context is its clip's lines and the game it was captured in, not the live log."""
+    if getattr(current_line, "clip", None):
+        return current_line.clip.lines, current_line.scene or game_title
+    return lines, game_title
+
+
 def get_ai_prompt_result(
     lines: List[GameLine],
     sentence: str,
@@ -29,9 +47,13 @@ def get_ai_prompt_result(
     game_title: str = "",
     force_refresh: bool = False,
     custom_prompt=None,
+    *,
+    translation_only: bool = False,
 ) -> str:
+    lines, game_title = _clip_context(lines, current_line, game_title)
     try:
         config = get_config()
+        AIService, snapshot_config = _get_ai_service_components()
         snapshot = snapshot_config(config.ai, config.general)
         service = AIService(config_snapshot=snapshot, logger=logger)
         return service.translate(
@@ -40,6 +62,8 @@ def get_ai_prompt_result(
             current_line=current_line,
             game_title=game_title,
             custom_prompt=custom_prompt,
+            force_refresh=force_refresh,
+            translation_only=translation_only,
         )
     except Exception as e:
         logger.error(
@@ -50,10 +74,26 @@ def get_ai_prompt_result(
         return ""
 
 
+def get_sentence_analysis(lines, sentence, current_line, game_title="", mode="sentence", question="") -> str:
+    lines, game_title = _clip_context(lines, current_line, game_title)
+    config = get_config()
+    AIService, snapshot_config = _get_ai_service_components()
+    service = AIService(config_snapshot=snapshot_config(config.ai, config.general), logger=logger)
+    return service.analyze(lines, sentence, current_line, game_title, mode=mode, question=question)
+
+
 def ai_config_changed(config: Ai, current: Optional[Ai]) -> bool:
     if not current:
         return True
     if config.provider != current.provider:
+        return True
+    if config.provider == AI_ZAI and (
+        config.zai_api_key != current.zai_api_key
+        or config.zai_model != current.zai_model
+        or config.zai_backup_model != current.zai_backup_model
+    ):
+        return True
+    if config.prompt_preset != current.prompt_preset:
         return True
     if config.provider == AI_GEMINI and (
         config.gemini_api_key != current.gemini_api_key
@@ -72,6 +112,7 @@ def ai_config_changed(config: Ai, current: Optional[Ai]) -> bool:
         or config.open_ai_model != current.open_ai_model
         or config.open_ai_backup_model != current.open_ai_backup_model
         or config.open_ai_url != current.open_ai_url
+        or config.open_ai_reasoning_effort != current.open_ai_reasoning_effort
     ):
         return True
     if config.provider == AI_GSM_CLOUD and (
@@ -115,6 +156,8 @@ def generate_character_summary(character_data: dict) -> Optional[str]:
         return None
 
     config = get_config()
+    AIService, snapshot_config = _get_ai_service_components()
+    CharacterSummaryService = _get_character_summary_service()
     snapshot = snapshot_config(config.ai, config.general)
     service = AIService(config_snapshot=snapshot, logger=logger)
     summary_service = CharacterSummaryService(logger=logger)

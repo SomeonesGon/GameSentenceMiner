@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025  Yomitan Authors
+ * Copyright (C) 2024-2026  Yomitan Authors
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -30,14 +30,17 @@ import {normalizeRadicalCharacters} from './CJK-util.js';
 import {eszettPreprocessor} from './de/german-text-preprocessors.js';
 import {germanTransforms} from './de/german-transforms.js';
 import {removeDoubleAcuteAccents} from './el/modern-greek-processors.js';
+import {modernGreekTransforms} from './el/modern-greek-transforms.js';
 import {englishTransforms} from './en/english-transforms.js';
 import {esperantoTransforms} from './eo/esperanto-transforms.js';
 import {spanishTransforms} from './es/spanish-transforms.js';
+import {basqueTransforms} from './eu/basque-transforms.js';
 import {apostropheVariants} from './fr/french-text-preprocessors.js';
 import {frenchTransforms} from './fr/french-transforms.js';
 import {irishTransforms} from './ga/irish-transforms.js';
 import {convertLatinToGreek} from './grc/ancient-greek-processors.js';
 import {ancientGreekTransforms} from './grc/ancient-greek-transforms.js';
+import {removeApostrophedWords} from './it/italian-processors.js';
 import {
     alphabeticToHiragana,
     alphanumericWidthVariants,
@@ -57,10 +60,13 @@ import {processDiphtongs} from './la/latin-text-preprocessors.js';
 import {latinTransforms} from './la/latin-transforms.js';
 import {removeRussianDiacritics, yoToE} from './ru/russian-text-preprocessors.js';
 import {oldIrishTransforms} from './sga/old-irish-transforms.js';
-import {removeSerboCroatianAccentMarks} from './sh/serbo-croatian-text-preprocessors.js';
+import {addSerboCroatianDiacritics, removeSerboCroatianAccentMarks} from './sh/serbo-croatian-text-preprocessors.js';
 import {albanianTransforms} from './sq/albanian-transforms.js';
 import {capitalizeFirstLetter, decapitalize, removeAlphabeticDiacritics} from './text-processors.js';
 import {tagalogTransforms} from './tl/tagalog-transforms.js';
+import {removeUkrainianDiacritics, ukrainianApostropheVariants} from './uk/ukrainian-text-preprocessors.js';
+import {ukrainianTransforms} from './uk/ukrainian-transforms.js';
+import {isStringPartiallyUkrainian} from './uk/ukrainian.js';
 import {normalizeDiacritics} from './vi/viet-text-preprocessors.js';
 import {convertFinalLetters, convertYiddishLigatures} from './yi/yiddish-text-postprocessors.js';
 import {combineYiddishLigatures, removeYiddishDiacritics} from './yi/yiddish-text-preprocessors.js';
@@ -74,6 +80,12 @@ const capitalizationPreprocessors = {
 
 /** @type {import('language-descriptors').LanguageDescriptorAny[]} */
 const languageDescriptors = [
+    {
+        iso: 'xxx',
+        iso639_3: 'xxx',
+        name: 'Any / Unknown',
+        exampleText: '???',
+    },
     {
         iso: 'aii',
         iso639_3: 'aii',
@@ -115,10 +127,24 @@ const languageDescriptors = [
         languageTransforms: arabicTransforms,
     },
     {
+        iso: 'be',
+        iso639_3: 'bel',
+        name: 'Belarusian',
+        exampleText: 'чытаць',
+        textPreprocessors: capitalizationPreprocessors,
+    },
+    {
         iso: 'bg',
         iso639_3: 'bul',
         name: 'Bulgarian',
         exampleText: 'чета',
+        textPreprocessors: capitalizationPreprocessors,
+    },
+    {
+        iso: 'br',
+        iso639_3: 'bre',
+        name: 'Breton',
+        exampleText: 'lenn',
         textPreprocessors: capitalizationPreprocessors,
     },
     {
@@ -157,6 +183,7 @@ const languageDescriptors = [
             ...capitalizationPreprocessors,
             removeDoubleAcuteAccents,
         },
+        languageTransforms: modernGreekTransforms,
     },
     {
         iso: 'en',
@@ -187,6 +214,14 @@ const languageDescriptors = [
         iso639_3: 'est',
         name: 'Estonian',
         exampleText: 'lugema',
+        textPreprocessors: capitalizationPreprocessors,
+    },
+    {
+        iso: 'eu',
+        iso639_3: 'eus',
+        name: 'Basque',
+        exampleText: 'irakurri',
+        languageTransforms: basqueTransforms,
         textPreprocessors: capitalizationPreprocessors,
     },
     {
@@ -225,6 +260,13 @@ const languageDescriptors = [
         languageTransforms: irishTransforms,
     },
     {
+        iso: 'gd',
+        iso639_3: 'gla',
+        name: 'Scottish Gaelic',
+        exampleText: 'leugh',
+        textPreprocessors: capitalizationPreprocessors,
+    },
+    {
         iso: 'grc',
         iso639_3: 'grc',
         name: 'Ancient Greek',
@@ -235,6 +277,13 @@ const languageDescriptors = [
             convertLatinToGreek,
         },
         languageTransforms: ancientGreekTransforms,
+    },
+    {
+        iso: 'gv',
+        iso639_3: 'glv',
+        name: 'Manx',
+        exampleText: 'lhaih',
+        textPreprocessors: capitalizationPreprocessors,
     },
     {
         // no 2 letter iso for hawaiian
@@ -281,6 +330,7 @@ const languageDescriptors = [
         textPreprocessors: {
             ...capitalizationPreprocessors,
             removeAlphabeticDiacritics,
+            removeApostrophedWords,
         },
     },
     {
@@ -358,6 +408,13 @@ const languageDescriptors = [
             reassembleHangul,
         },
         languageTransforms: koreanTransforms,
+    },
+    {
+        iso: 'kw',
+        iso639_3: 'cor',
+        name: 'Cornish',
+        exampleText: 'lenna',
+        textPreprocessors: capitalizationPreprocessors,
     },
     {
         iso: 'mn',
@@ -443,6 +500,7 @@ const languageDescriptors = [
         textPreprocessors: {
             ...capitalizationPreprocessors,
             removeSerboCroatianAccentMarks,
+            addSerboCroatianDiacritics,
         },
     },
     {
@@ -496,7 +554,13 @@ const languageDescriptors = [
         iso639_3: 'ukr',
         name: 'Ukrainian',
         exampleText: 'читати',
-        textPreprocessors: capitalizationPreprocessors,
+        isTextLookupWorthy: isStringPartiallyUkrainian,
+        textPreprocessors: {
+            ...capitalizationPreprocessors,
+            removeUkrainianDiacritics,
+            ukrainianApostropheVariants,
+        },
+        languageTransforms: ukrainianTransforms,
     },
     {
         iso: 'vi',

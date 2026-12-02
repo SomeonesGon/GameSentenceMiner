@@ -4,6 +4,7 @@
 	import {
 		adjustTimerOnAfk$,
 		afkTimer$,
+		alwaysScrollToNewest$,
 		allowNewLineDuringPause$,
 		allowPasteDuringPause$,
 		autoStartTimerDuringPause$,
@@ -13,6 +14,7 @@
 		characterMilestone$,
 		continuousReconnect$,
 		customCSS$,
+		customCSSUrl$,
 		defaultSettings,
 		displayVertical$,
 		enableAfkBlur$,
@@ -51,11 +53,24 @@
 		showPresetQuickSwitch$,
 		showSpeed$,
 		showTimer$,
+		trimAudioWithVAD$,
+		showTrimVideoButton$,
+		showSaveClipButton$,
+		trimVideoWithVAD$,
+		showTrimmedVideoInExplorer$,
 		skipResetConfirmations$,
 		socketState$,
 		theme$,
 		websocketUrl$,
 		windowTitle$,
+		autoTranslateLines$,
+		blurAutoTranslatedLines$,
+		unblurTLTimer$,
+		showScreenshotButton$,
+		showTranslateButton$,
+		showAudioButton$,
+		showMenuButton$,
+		showExpiredIcon$,
 	} from '../stores/stores';
 	import type { DialogResult, SettingPreset, Settings } from '../types';
 	import { dummyFn } from '../util';
@@ -97,6 +112,7 @@
 			flashOnMissedLine$: $flashOnMissedLine$,
 			displayVertical$: $displayVertical$,
 			reverseLineOrder$: $reverseLineOrder$,
+			alwaysScrollToNewest$: $alwaysScrollToNewest$,
 			preserveWhitespace$: $preserveWhitespace$,
 			removeAllWhitespace$: $removeAllWhitespace$,
 			showTimer$: $showTimer$,
@@ -110,6 +126,20 @@
 			continuousReconnect$: $continuousReconnect$,
 			showConnectionErrors$: $showConnectionErrors$,
 			customCSS$: $customCSS$,
+			customCSSUrl$: $customCSSUrl$,
+			autoTranslateLines$: $autoTranslateLines$,
+			blurAutoTranslatedLines$: $blurAutoTranslatedLines$,
+			unblurTLTimer$: $unblurTLTimer$,
+			showScreenshotButton$: $showScreenshotButton$,
+			showTranslateButton$: $showTranslateButton$,
+			showAudioButton$: $showAudioButton$,
+			showMenuButton$: $showMenuButton$,
+			showExpiredIcon$: $showExpiredIcon$,
+			trimAudioWithVAD$: $trimAudioWithVAD$,
+			showTrimVideoButton$: $showTrimVideoButton$,
+			showSaveClipButton$: $showSaveClipButton$,
+			trimVideoWithVAD$: $trimVideoWithVAD$,
+			showTrimmedVideoInExplorer$: $showTrimmedVideoInExplorer$,
 		};
 	}
 
@@ -158,6 +188,9 @@
 		flashOnMissedLine$.next(preset.settings.flashOnMissedLine$ ?? defaultSettings.flashOnMissedLine$);
 		displayVertical$.next(preset.settings.displayVertical$ ?? defaultSettings.displayVertical$);
 		reverseLineOrder$.next(preset.settings.reverseLineOrder$ ?? defaultSettings.reverseLineOrder$);
+		alwaysScrollToNewest$.next(
+			preset.settings.alwaysScrollToNewest$ ?? defaultSettings.alwaysScrollToNewest$,
+		);
 		preserveWhitespace$.next(preset.settings.preserveWhitespace$ ?? defaultSettings.preserveWhitespace$);
 		removeAllWhitespace$.next(preset.settings.removeAllWhitespace$ ?? defaultSettings.removeAllWhitespace$);
 		showTimer$.next(preset.settings.showTimer$ ?? defaultSettings.showTimer$);
@@ -171,6 +204,24 @@
 		continuousReconnect$.next(preset.settings.continuousReconnect$ ?? defaultSettings.continuousReconnect$);
 		showConnectionErrors$.next(preset.settings.showConnectionErrors$ ?? defaultSettings.showConnectionErrors$);
 		customCSS$.next(preset.settings.customCSS$ ?? defaultSettings.customCSS$);
+		customCSSUrl$.next(preset.settings.customCSSUrl$ ?? defaultSettings.customCSSUrl$);
+		autoTranslateLines$.next(preset.settings.autoTranslateLines$ ?? defaultSettings.autoTranslateLines$);
+		blurAutoTranslatedLines$.next(
+			preset.settings.blurAutoTranslatedLines$ ?? defaultSettings.blurAutoTranslatedLines$,
+		);
+		unblurTLTimer$.next(preset.settings.unblurTLTimer$ ?? defaultSettings.unblurTLTimer$);
+		showScreenshotButton$.next(preset.settings.showScreenshotButton$ ?? defaultSettings.showScreenshotButton$);
+		showTranslateButton$.next(preset.settings.showTranslateButton$ ?? defaultSettings.showTranslateButton$);
+		showAudioButton$.next(preset.settings.showAudioButton$ ?? defaultSettings.showAudioButton$);
+		showMenuButton$.next(preset.settings.showMenuButton$ ?? defaultSettings.showMenuButton$);
+		showExpiredIcon$.next(preset.settings.showExpiredIcon$ ?? defaultSettings.showExpiredIcon$);
+		trimAudioWithVAD$.next(preset.settings.trimAudioWithVAD$ ?? defaultSettings.trimAudioWithVAD$);
+		showTrimVideoButton$.next(preset.settings.showTrimVideoButton$ ?? defaultSettings.showTrimVideoButton$);
+		showSaveClipButton$.next(preset.settings.showSaveClipButton$ ?? defaultSettings.showSaveClipButton$);
+		trimVideoWithVAD$.next(preset.settings.trimVideoWithVAD$ ?? defaultSettings.trimVideoWithVAD$);
+		showTrimmedVideoInExplorer$.next(
+			preset.settings.showTrimmedVideoInExplorer$ ?? defaultSettings.showTrimmedVideoInExplorer$,
+		);
 
 		if (updateLastPreset) {
 			$lastSettingPreset$ = preset.name;

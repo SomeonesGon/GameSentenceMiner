@@ -208,11 +208,48 @@ function initializeThemeToggle() {
     }
 }
 
+function syncStatsConfigFromSettings(settings) {
+    if (!settings || typeof settings !== 'object') {
+        return;
+    }
+
+    if (!window.statsConfig || typeof window.statsConfig !== 'object') {
+        window.statsConfig = {};
+    }
+
+    const keyMap = {
+        session_gap_seconds: 'sessionGapSeconds',
+        day_rollover_hour: 'dayRolloverHour',
+        streak_requirement_hours: 'streakRequirementHours',
+        reading_hours_target: 'readingHoursTarget',
+        character_count_target: 'characterCountTarget',
+        games_target: 'gamesTarget',
+        reading_hours_target_date: 'readingHoursTargetDate',
+        character_count_target_date: 'characterCountTargetDate',
+        games_target_date: 'gamesTargetDate',
+        regex_out_punctuation: 'regexOutPunctuation',
+        regex_out_repetitions: 'regexOutRepetitions',
+        extra_punctuation_regex: 'extraPunctuationRegex',
+    };
+
+    Object.entries(keyMap).forEach(([serverKey, clientKey]) => {
+        if (Object.prototype.hasOwnProperty.call(settings, serverKey)) {
+            window.statsConfig[clientKey] = settings[serverKey];
+        }
+    });
+}
+
 // Settings Modal Functionality (for pages that need it)
 class SettingsManager {
     constructor() {
         this.initializeElements();
         this.attachEventListeners();
+        if (this.tadokuCard) {
+            this.loadTadokuSettings().catch(error => {
+                console.error('Error loading Tadoku settings:', error);
+                this.showTadokuError('Failed to load Tadoku settings');
+            });
+        }
     }
     
     initializeElements() {
@@ -225,8 +262,8 @@ class SettingsManager {
         this.settingsSuccess = document.getElementById('settingsSuccess');
         
         // Optional elements that may not exist on all pages
-        this.afkTimerInput = document.getElementById('afkTimer');
         this.sessionGapInput = document.getElementById('sessionGap');
+        this.dayRolloverHourInput = document.getElementById('dayRolloverHour');
         this.streakRequirementInput = document.getElementById('streakRequirement');
         this.readingHoursTargetInput = document.getElementById('readingHoursTarget');
         this.characterCountTargetInput = document.getElementById('characterCountTarget');
@@ -236,6 +273,32 @@ class SettingsManager {
         this.gamesTargetDateInput = document.getElementById('gamesTargetDate');
         this.regexOutPunctuationInput = document.getElementById('regex_out_punctuation');
         this.regexOutRepetitionsInput = document.getElementById('regex_out_repetitions');
+        this.extraPunctuationRegexInput = document.getElementById('extra_punctuation_regex');
+        this.tadokuUsernameInput = document.getElementById('tadoku_username');
+        this.tadokuPasswordInput = document.getElementById('tadoku_password');
+        this.tadokuClearCredentialsInput = document.getElementById('tadoku_clear_credentials');
+        this.tadokuLanguageCodeInput = document.getElementById('tadoku_language_code');
+        this.tadokuTitleSourceInput = document.getElementById('tadoku_title_source');
+        this.tadokuDailySyncEnabledInput = document.getElementById('tadoku_daily_sync_enabled');
+        this.tadokuDailySyncTimeInput = document.getElementById('tadoku_daily_sync_time');
+        this.tadokuDailySyncDeduplicateInput = document.getElementById('tadoku_daily_sync_deduplicate');
+        this.tadokuGameWhitelist = document.getElementById('tadokuGameWhitelist');
+        this.tadokuWhitelistSelectAllBtn = document.getElementById('tadokuWhitelistSelectAllBtn');
+        this.tadokuWhitelistClearBtn = document.getElementById('tadokuWhitelistClearBtn');
+        this.tadokuManualSyncDeduplicateInput = document.getElementById('tadoku_manual_sync_deduplicate');
+        this.tadokuPreviewBtn = document.getElementById('tadokuPreviewBtn');
+        this.tadokuSyncBtn = document.getElementById('tadokuSyncBtn');
+        this.tadokuPreviewSummary = document.getElementById('tadokuPreviewSummary');
+        this.tadokuPreviewRows = document.getElementById('tadokuPreviewRows');
+        this.tadokuCard = document.getElementById('tadokuSyncCard');
+        this.tadokuSaveSettingsBtn = document.getElementById('tadokuSaveSettingsBtn');
+        this.tadokuRefreshAuthBtn = document.getElementById('tadokuRefreshAuthBtn');
+        this.tadokuSettingsError = document.getElementById('tadokuSettingsError');
+        this.tadokuSettingsSuccess = document.getElementById('tadokuSettingsSuccess');
+        this.tadokuConfigured = false;
+        this.tadokuWhitelistSelectedGameIds = new Set();
+        this.tadokuLogDescriptions = new Map();
+        this.tadokuSyncInProgress = false;
     }
     
     attachEventListeners() {
@@ -256,6 +319,37 @@ class SettingsManager {
         if (this.saveSettingsBtn) {
             this.saveSettingsBtn.addEventListener('click', () => this.saveSettings());
         }
+        if (this.tadokuSaveSettingsBtn) {
+            this.tadokuSaveSettingsBtn.addEventListener('click', () => this.saveTadokuSettings());
+        }
+        if (this.tadokuRefreshAuthBtn) {
+            this.tadokuRefreshAuthBtn.addEventListener('click', () => this.refreshTadokuAuth());
+        }
+        if (this.tadokuPreviewBtn) {
+            this.tadokuPreviewBtn.addEventListener('click', () => this.loadTadokuPreview());
+        }
+        if (this.tadokuSyncBtn) {
+            this.tadokuSyncBtn.addEventListener('click', () => this.queueTadokuSync());
+        }
+        if (this.tadokuManualSyncDeduplicateInput) {
+            this.tadokuManualSyncDeduplicateInput.addEventListener('change', () => this.loadTadokuPreview());
+        }
+        if (this.tadokuTitleSourceInput) {
+            this.tadokuTitleSourceInput.addEventListener('change', () => {
+                this.clearTadokuMessages();
+                this.loadTadokuPreview();
+            });
+        }
+        if (this.tadokuWhitelistSelectAllBtn) {
+            this.tadokuWhitelistSelectAllBtn.addEventListener('click', () => {
+                this.setTadokuWhitelistSelection(true);
+            });
+        }
+        if (this.tadokuWhitelistClearBtn) {
+            this.tadokuWhitelistClearBtn.addEventListener('click', () => {
+                this.setTadokuWhitelistSelection(false);
+            });
+        }
         
         // // Close modal when clicking outside
         // if (this.settingsModal) {
@@ -267,11 +361,33 @@ class SettingsManager {
         // }
         
         // Clear messages when user starts typing
-        [this.afkTimerInput, this.sessionGapInput, this.streakRequirementInput,
-         this.readingHoursTargetInput, this.characterCountTargetInput, this.gamesTargetInput]
+        [
+            this.sessionGapInput,
+            this.dayRolloverHourInput,
+            this.streakRequirementInput,
+            this.readingHoursTargetInput,
+            this.characterCountTargetInput,
+            this.gamesTargetInput,
+            this.readingHoursTargetDateInput,
+            this.characterCountTargetDateInput,
+            this.gamesTargetDateInput,
+            this.regexOutPunctuationInput,
+            this.regexOutRepetitionsInput,
+            this.extraPunctuationRegexInput,
+            this.tadokuUsernameInput,
+            this.tadokuPasswordInput,
+            this.tadokuClearCredentialsInput,
+            this.tadokuLanguageCodeInput,
+            this.tadokuDailySyncEnabledInput,
+            this.tadokuDailySyncTimeInput,
+            this.tadokuDailySyncDeduplicateInput,
+        ]
             .filter(Boolean)
             .forEach(input => {
-                input.addEventListener('input', () => this.clearMessages());
+                const eventName = input.type === 'checkbox' || input.type === 'date'
+                    ? 'change'
+                    : 'input';
+                input.addEventListener(eventName, () => this.clearMessages());
             });
     }
     
@@ -312,11 +428,11 @@ class SettingsManager {
         
         const settings = await response.json();
         
-        if (this.afkTimerInput) {
-            this.afkTimerInput.value = settings.afk_timer_seconds;
-        }
         if (this.sessionGapInput) {
             this.sessionGapInput.value = settings.session_gap_seconds;
+        }
+        if (this.dayRolloverHourInput) {
+            this.dayRolloverHourInput.value = settings.day_rollover_hour ?? 4;
         }
         if (this.streakRequirementInput) {
             this.streakRequirementInput.value = settings.streak_requirement_hours || 1;
@@ -345,12 +461,15 @@ class SettingsManager {
         if (this.regexOutRepetitionsInput) {
             this.regexOutRepetitionsInput.checked = settings.regex_out_repetitions;
         }
+        if (this.extraPunctuationRegexInput) {
+            this.extraPunctuationRegexInput.value = settings.extra_punctuation_regex || '';
+        }
     }
     
     async refreshHeatmapData(selectedYear) {
         try {
             if (typeof loadStatsData === 'function') {
-                await loadStatsData(start_timestamp = null, end_timestamp = null);
+                await loadStatsData(null, null);
             }
         } catch (error) {
             console.error('Error refreshing heatmap data:', error);
@@ -362,16 +481,7 @@ class SettingsManager {
             this.clearMessages();
             
             const settings = {};
-            
-            if (this.afkTimerInput) {
-                const afkTimer = parseInt(this.afkTimerInput.value);
-                if (isNaN(afkTimer) || afkTimer < 0 || afkTimer > 600) {
-                    this.showError('AFK timer must be between 0 and 600 seconds');
-                    return;
-                }
-                settings.afk_timer_seconds = afkTimer;
-            }
-            
+
             if (this.sessionGapInput) {
                 const sessionGap = parseInt(this.sessionGapInput.value);
                 if (isNaN(sessionGap) || sessionGap < 0 || sessionGap > 7200) {
@@ -379,6 +489,15 @@ class SettingsManager {
                     return;
                 }
                 settings.session_gap_seconds = sessionGap;
+            }
+
+            if (this.dayRolloverHourInput) {
+                const dayRolloverHour = parseInt(this.dayRolloverHourInput.value);
+                if (isNaN(dayRolloverHour) || dayRolloverHour < 0 || dayRolloverHour > 23) {
+                    this.showError('Day rollover hour must be between 0 and 23');
+                    return;
+                }
+                settings.day_rollover_hour = dayRolloverHour;
             }
             
             if (this.streakRequirementInput) {
@@ -437,7 +556,10 @@ class SettingsManager {
             if (this.regexOutRepetitionsInput) {
                 settings.regex_out_repetitions = this.regexOutRepetitionsInput.checked;
             }
-            
+
+            if (this.extraPunctuationRegexInput) {
+                settings.extra_punctuation_regex = this.extraPunctuationRegexInput.value.trim();
+            }
             // Show loading state
             if (this.saveSettingsBtn) {
                 this.saveSettingsBtn.disabled = true;
@@ -457,11 +579,17 @@ class SettingsManager {
             if (!response.ok) {
                 throw new Error(result.error || 'Failed to save settings');
             }
-            
+
+            syncStatsConfigFromSettings(result);
             this.showSuccess('Settings saved successfully! Changes will apply to new calculations.');
-            
+
             // Dispatch event to notify other components that settings were updated
-            window.dispatchEvent(new CustomEvent('settingsUpdated'));
+            window.dispatchEvent(new CustomEvent('settingsUpdated', {
+                detail: {
+                    savedSettings: settings,
+                    response: result,
+                },
+            }));
             
             // Auto-close modal after 2 seconds
             setTimeout(() => {
@@ -477,6 +605,360 @@ class SettingsManager {
                 this.saveSettingsBtn.disabled = false;
                 this.saveSettingsBtn.textContent = 'Save Settings';
             }
+        }
+    }
+
+    async saveTadokuSettings() {
+        try {
+            this.clearTadokuMessages();
+
+            const languageCode = this.tadokuLanguageCodeInput?.value.trim().toLowerCase() || '';
+            if (!/^[a-z]{3}$/.test(languageCode)) {
+                this.showTadokuError('Tadoku language code must be a three-letter ISO 639-3 code');
+                return;
+            }
+
+            const clearCredentials = Boolean(this.tadokuClearCredentialsInput?.checked);
+            const settings = {
+                tadoku_clear_credentials: clearCredentials,
+                tadoku_language_code: languageCode,
+                tadoku_title_source: this.tadokuTitleSourceInput?.value || 'english',
+                tadoku_daily_sync_enabled: Boolean(this.tadokuDailySyncEnabledInput?.checked),
+                tadoku_daily_sync_time: this.tadokuDailySyncTimeInput?.value || '00:01',
+                tadoku_daily_sync_deduplicate: Boolean(this.tadokuDailySyncDeduplicateInput?.checked),
+                tadoku_daily_sync_game_ids: Array.from(this.tadokuWhitelistSelectedGameIds),
+            };
+            if (!clearCredentials) {
+                settings.tadoku_username = this.tadokuUsernameInput?.value.trim() || '';
+            }
+            const password = this.tadokuPasswordInput?.value || '';
+            if (password && !clearCredentials) {
+                settings.tadoku_password = password;
+            }
+
+            this.tadokuSaveSettingsBtn.disabled = true;
+            this.tadokuSaveSettingsBtn.textContent = 'Saving…';
+
+            const response = await fetch('/api/settings', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(settings),
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                throw new Error(result.error || 'Failed to save Tadoku settings');
+            }
+
+            this.tadokuConfigured = Boolean(result.tadoku_configured);
+            if (this.tadokuPasswordInput) {
+                this.tadokuPasswordInput.value = '';
+                this.tadokuPasswordInput.placeholder = this.tadokuConfigured
+                    ? 'Saved password (leave blank to keep)'
+                    : 'Password';
+            }
+            if (this.tadokuClearCredentialsInput) {
+                this.tadokuClearCredentialsInput.checked = false;
+            }
+            this.showTadokuSuccess('Tadoku settings saved successfully.');
+            window.dispatchEvent(new CustomEvent('settingsUpdated', {
+                detail: {
+                    savedSettings: settings,
+                    response: result,
+                },
+            }));
+            await this.loadTadokuPreview();
+        } catch (error) {
+            console.error('Error saving Tadoku settings:', error);
+            this.showTadokuError(error.message || 'Failed to save Tadoku settings');
+        } finally {
+            if (this.tadokuSaveSettingsBtn) {
+                this.tadokuSaveSettingsBtn.disabled = false;
+                this.tadokuSaveSettingsBtn.textContent = 'Save Tadoku settings';
+            }
+        }
+    }
+
+    async loadTadokuSettings() {
+        const response = await fetch('/api/settings');
+        if (!response.ok) {
+            throw new Error('Failed to fetch Tadoku settings');
+        }
+        const settings = await response.json();
+
+        if (this.tadokuUsernameInput) {
+            this.tadokuUsernameInput.value = settings.tadoku_username || '';
+        }
+        if (this.tadokuPasswordInput) {
+            this.tadokuPasswordInput.value = '';
+            this.tadokuPasswordInput.placeholder = settings.tadoku_configured
+                ? 'Saved password (leave blank to keep)'
+                : 'Password';
+        }
+        if (this.tadokuClearCredentialsInput) {
+            this.tadokuClearCredentialsInput.checked = false;
+        }
+        if (this.tadokuLanguageCodeInput) {
+            this.tadokuLanguageCodeInput.value = settings.tadoku_language_code || 'jpn';
+        }
+        if (this.tadokuTitleSourceInput) {
+            this.tadokuTitleSourceInput.value = settings.tadoku_title_source || 'english';
+        }
+        if (this.tadokuDailySyncEnabledInput) {
+            this.tadokuDailySyncEnabledInput.checked = Boolean(settings.tadoku_daily_sync_enabled);
+        }
+        if (this.tadokuDailySyncTimeInput) {
+            this.tadokuDailySyncTimeInput.value = settings.tadoku_daily_sync_time || '00:01';
+        }
+        if (this.tadokuDailySyncDeduplicateInput) {
+            this.tadokuDailySyncDeduplicateInput.checked = settings.tadoku_daily_sync_deduplicate !== false;
+        }
+        await this.loadTadokuWhitelistGames(settings.tadoku_daily_sync_game_ids || []);
+        this.tadokuConfigured = Boolean(settings.tadoku_configured);
+        await this.loadTadokuPreview();
+    }
+
+    async loadTadokuWhitelistGames(selectedGameIds) {
+        if (!this.tadokuGameWhitelist) {
+            return;
+        }
+
+        this.tadokuWhitelistSelectedGameIds = new Set(selectedGameIds);
+        this.tadokuGameWhitelist.textContent = 'Loading games…';
+        try {
+            const response = await fetch('/api/games-management?sort=title');
+            const data = await response.json();
+            if (!response.ok) {
+                throw new Error(data.error || 'Failed to load games');
+            }
+
+            this.tadokuGameWhitelist.replaceChildren();
+            const games = Array.isArray(data.games) ? data.games : [];
+            if (games.length === 0) {
+                this.tadokuGameWhitelist.textContent = 'No games are available.';
+                return;
+            }
+
+            games.forEach(game => {
+                const gameId = String(game.id || '').trim();
+                if (!gameId) {
+                    return;
+                }
+
+                const label = document.createElement('label');
+                label.style.cssText = 'display:flex; align-items:center; gap:8px; padding:5px 4px; cursor:pointer;';
+
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.dataset.gameId = gameId;
+                checkbox.checked = this.tadokuWhitelistSelectedGameIds.has(gameId);
+                checkbox.addEventListener('change', () => {
+                    if (checkbox.checked) {
+                        this.tadokuWhitelistSelectedGameIds.add(gameId);
+                    } else {
+                        this.tadokuWhitelistSelectedGameIds.delete(gameId);
+                    }
+                    this.clearTadokuMessages();
+                });
+
+                const text = document.createElement('span');
+                const title = game.title_original || game.title_romaji || game.title_english || '(unnamed game)';
+                const characters = Number(game.mined_character_count || 0).toLocaleString();
+                text.textContent = `${title} — ${characters} characters`;
+
+                label.append(checkbox, text);
+                this.tadokuGameWhitelist.appendChild(label);
+            });
+        } catch (error) {
+            this.tadokuGameWhitelist.textContent = error.message || 'Failed to load games.';
+        }
+    }
+
+    setTadokuWhitelistSelection(checked) {
+        this.tadokuWhitelistSelectedGameIds.clear();
+        this.tadokuGameWhitelist
+            ?.querySelectorAll('input[data-game-id]')
+            .forEach(input => {
+                input.checked = checked;
+                if (checked) {
+                    this.tadokuWhitelistSelectedGameIds.add(input.dataset.gameId);
+                }
+            });
+        this.clearTadokuMessages();
+    }
+
+    async refreshTadokuAuth() {
+        if (!this.tadokuRefreshAuthBtn) {
+            return;
+        }
+        try {
+            this.clearTadokuMessages();
+            this.tadokuRefreshAuthBtn.disabled = true;
+            this.tadokuRefreshAuthBtn.textContent = 'Refreshing…';
+            const response = await fetch('/api/tadoku/auth/refresh', {method: 'POST'});
+            const result = await response.json();
+            if (!response.ok) {
+                throw new Error(result.error || 'Failed to refresh Tadoku login');
+            }
+            this.tadokuConfigured = true;
+            this.showTadokuSuccess('Tadoku login refreshed successfully.');
+        } catch (error) {
+            console.error('Error refreshing Tadoku login:', error);
+            this.showTadokuError(error.message || 'Failed to refresh Tadoku login');
+        } finally {
+            this.tadokuRefreshAuthBtn.disabled = false;
+            this.tadokuRefreshAuthBtn.textContent = 'Refresh Tadoku login';
+        }
+    }
+
+    async loadTadokuPreview() {
+        if (!this.tadokuPreviewSummary || !this.tadokuPreviewRows) {
+            return;
+        }
+        const deduplicate = Boolean(this.tadokuManualSyncDeduplicateInput?.checked);
+        this.tadokuPreviewSummary.textContent = 'Loading Tadoku preview…';
+        this.tadokuPreviewRows.replaceChildren();
+        if (this.tadokuSyncBtn) {
+            this.tadokuSyncBtn.disabled = true;
+        }
+        try {
+            const titleSource = this.tadokuTitleSourceInput?.value || 'english';
+            const response = await fetch(`/api/tadoku/preview?deduplicate=${deduplicate}&title_source=${encodeURIComponent(titleSource)}`);
+            const preview = await response.json();
+            if (!response.ok) {
+                throw new Error(preview.error || 'Failed to load Tadoku preview');
+            }
+            this.tadokuConfigured = Boolean(preview.configured);
+            const cleanupText = deduplicate
+                ? `; ${preview.duplicates_excluded.toLocaleString()} new duplicate line(s) excluded`
+                : '';
+            this.tadokuPreviewSummary.textContent = `${preview.total_entries.toLocaleString()} game log(s), ${preview.total_characters.toLocaleString()} characters${cleanupText}`;
+            preview.entries.forEach(entry => {
+                const row = document.createElement('tr');
+                [entry.game_name, entry.lines.toLocaleString(), entry.characters.toLocaleString()].forEach((value, index) => {
+                    const cell = document.createElement('td');
+                    cell.style.padding = '6px';
+                    cell.style.borderBottom = '1px solid var(--border-color)';
+                    if (index === 0) {
+                        const input = document.createElement('textarea');
+                        const defaultTitle = Array.from(entry.game_name).slice(0, 255).join('');
+                        input.rows = 3;
+                        input.className = 'form-input';
+                        input.required = true;
+                        input.maxLength = 255;
+                        input.style.width = '100%';
+                        input.style.minWidth = '0';
+                        input.style.boxSizing = 'border-box';
+                        input.style.resize = 'vertical';
+                        input.style.font = 'inherit';
+                        input.dataset.gameKey = entry.game_key;
+                        input.setAttribute('aria-label', `Tadoku log title for ${entry.game_name}`);
+                        input.setAttribute('aria-describedby', 'tadokuLogTitleHelp');
+                        input.value = this.tadokuLogDescriptions.get(entry.game_key) ?? defaultTitle;
+                        input.addEventListener('input', () => {
+                            if (input.value === defaultTitle) {
+                                this.tadokuLogDescriptions.delete(entry.game_key);
+                            } else {
+                                this.tadokuLogDescriptions.set(entry.game_key, input.value);
+                            }
+                            this.clearTadokuMessages();
+                        });
+                        cell.appendChild(input);
+                    } else {
+                        cell.textContent = value;
+                        cell.style.textAlign = 'right';
+                    }
+                    row.appendChild(cell);
+                });
+                this.tadokuPreviewRows.appendChild(row);
+            });
+            if (this.tadokuSyncBtn) {
+                const hasWork = preview.total_entries > 0
+                    || (deduplicate && preview.duplicates_excluded > 0);
+                this.tadokuSyncBtn.disabled = this.tadokuSyncInProgress || !hasWork
+                    || (!this.tadokuConfigured && preview.total_entries > 0);
+                this.tadokuSyncBtn.title = !this.tadokuConfigured && preview.total_entries > 0
+                    ? 'Save a Tadoku email and password before syncing'
+                    : '';
+            }
+            return preview;
+        } catch (error) {
+            this.tadokuPreviewSummary.textContent = error.message || 'Failed to load Tadoku preview';
+            this.showTadokuError(error.message || 'Failed to load Tadoku preview');
+            return null;
+        }
+    }
+
+    async queueTadokuSync() {
+        if (this.tadokuSyncInProgress) {
+            return;
+        }
+        this.tadokuSyncInProgress = true;
+        this.clearTadokuMessages();
+        const deduplicate = Boolean(this.tadokuManualSyncDeduplicateInput?.checked);
+        const controls = [this.tadokuPreviewBtn, this.tadokuManualSyncDeduplicateInput, this.tadokuTitleSourceInput].filter(Boolean);
+        controls.forEach(control => { control.disabled = true; });
+        try {
+            const preview = await this.loadTadokuPreview();
+            if (!preview || (!preview.total_entries && !(deduplicate && preview.duplicates_excluded))
+                || (!this.tadokuConfigured && preview.total_entries > 0)) {
+                return;
+            }
+            const inputs = Array.from(this.tadokuPreviewRows.querySelectorAll('textarea[data-game-key]'));
+            const logDescriptions = {};
+            for (const input of inputs) {
+                const title = input.value.trim();
+                if (!title || Array.from(title).length > 255) {
+                    this.showTadokuError('Each Tadoku log title must contain between 1 and 255 characters.');
+                    return;
+                }
+                logDescriptions[input.dataset.gameKey] = title;
+            }
+            if (!window.confirm('Send the previewed log titles and per-game character totals to Tadoku?')) {
+                return;
+            }
+            inputs.forEach(input => { input.disabled = true; });
+            if (this.tadokuSyncBtn) {
+                this.tadokuSyncBtn.textContent = 'Queueing…';
+            }
+            const response = await fetch('/api/tadoku/sync', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({deduplicate, log_descriptions: logDescriptions}),
+            });
+            const job = await response.json();
+            if (!response.ok) {
+                throw new Error(job.error || 'Failed to queue Tadoku sync');
+            }
+            await this.pollTadokuJob(job.job_id);
+            this.tadokuLogDescriptions.clear();
+        } catch (error) {
+            this.showTadokuError(error.message || 'Tadoku sync failed');
+        } finally {
+            this.tadokuSyncInProgress = false;
+            controls.forEach(control => { control.disabled = false; });
+            if (this.tadokuSyncBtn) {
+                this.tadokuSyncBtn.textContent = 'Queue manual sync';
+            }
+            await this.loadTadokuPreview();
+        }
+    }
+
+    async pollTadokuJob(jobId) {
+        while (true) {
+            const response = await fetch(`/api/tadoku/jobs/${encodeURIComponent(jobId)}`);
+            const job = await response.json();
+            if (!response.ok) {
+                throw new Error(job.error || 'Failed to read Tadoku sync status');
+            }
+            if (job.status === 'completed') {
+                const result = job.result || {};
+                this.showTadokuSuccess(`Sent ${Number(result.characters_sent || 0).toLocaleString()} characters in ${Number(result.entries_sent || 0).toLocaleString()} Tadoku game log(s).`);
+                return;
+            }
+            if (job.status === 'failed') {
+                throw new Error(job.error || 'Tadoku sync failed');
+            }
+            await new Promise(resolve => setTimeout(resolve, 500));
         }
     }
     
@@ -499,6 +981,39 @@ class SettingsManager {
             this.settingsError.style.display = 'none';
         }
     }
+
+    showTadokuError(message) {
+        if (!this.tadokuSettingsError) {
+            this.showError(message);
+            return;
+        }
+        this.tadokuSettingsError.textContent = message;
+        this.tadokuSettingsError.style.display = 'block';
+        if (this.tadokuSettingsSuccess) {
+            this.tadokuSettingsSuccess.style.display = 'none';
+        }
+    }
+
+    showTadokuSuccess(message) {
+        if (!this.tadokuSettingsSuccess) {
+            this.showSuccess(message);
+            return;
+        }
+        this.tadokuSettingsSuccess.textContent = message;
+        this.tadokuSettingsSuccess.style.display = 'block';
+        if (this.tadokuSettingsError) {
+            this.tadokuSettingsError.style.display = 'none';
+        }
+    }
+
+    clearTadokuMessages() {
+        if (this.tadokuSettingsError) {
+            this.tadokuSettingsError.style.display = 'none';
+        }
+        if (this.tadokuSettingsSuccess) {
+            this.tadokuSettingsSuccess.style.display = 'none';
+        }
+    }
     
     clearMessages() {
         if (this.settingsError) {
@@ -507,6 +1022,7 @@ class SettingsManager {
         if (this.settingsSuccess) {
             this.settingsSuccess.style.display = 'none';
         }
+        this.clearTadokuMessages();
     }
 }
 
@@ -521,7 +1037,7 @@ function formatLargeNumber(num) {
 }
 
 function escapeHtml(unsafe) {
-    return unsafe
+    return String(unsafe == null ? '' : unsafe)
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
@@ -751,6 +1267,109 @@ async function exportPageToPDF() {
 }
 
 
+// ================================
+// Time Format Utilities
+// ================================
+
+// Default to raw hours (true = show "1500h", false = show "2d 3h")
+window.globalUseRawHours = true;
+
+window.formatTimeHuman = function(hours) {
+    if (!hours || hours <= 0) return '0h';
+    if (hours < 1) {
+        const minutes = Math.round(hours * 60);
+        return minutes + 'm';
+    } else if (hours < 24) {
+        const wholeHours = Math.floor(hours);
+        const minutes = Math.round((hours - wholeHours) * 60);
+        return minutes > 0 ? wholeHours + 'h ' + minutes + 'm' : wholeHours + 'h';
+    } else {
+        const days = Math.floor(hours / 24);
+        const remainingHours = Math.floor(hours % 24);
+        return remainingHours > 0 ? days + 'd ' + remainingHours + 'h' : days + 'd';
+    }
+};
+
+window.formatTimeRaw = function(hours) {
+    if (!hours || hours <= 0) return '0h';
+    if (hours < 1) {
+        const minutes = Math.round(hours * 60);
+        return minutes > 0 ? minutes + 'm' : '<1m';
+    }
+    const roundedHours = Math.round(hours * 10) / 10;
+    return roundedHours.toString() + 'h';
+};
+
+window.formatTime = function(hours) {
+    return window.globalUseRawHours ? window.formatTimeRaw(hours) : window.formatTimeHuman(hours);
+};
+
+function updateTimeFormatCheckbox(useRawHours) {
+    const checkbox = document.getElementById('useRawHoursToggle');
+    if (!checkbox) return;
+    checkbox.checked = useRawHours;
+    const label = document.getElementById('timeFormatLabel');
+    if (label) {
+        label.textContent = useRawHours ? 'Use raw hours (e.g. 2.5h)' : 'Use human-readable (e.g. 2h 30m)';
+    }
+}
+
+async function initializeTimeFormatToggle() {
+    // Load preference from server
+    try {
+        const response = await fetch('/api/goals/current');
+        if (response.ok) {
+            const data = await response.json();
+            const pref = data.goals_settings?.useRawHours;
+            // Default to true (raw hours) if not set
+            window.globalUseRawHours = pref === undefined || pref === null ? true : pref;
+        }
+    } catch (e) {
+        console.warn('Could not load time format preference, defaulting to raw hours:', e);
+        window.globalUseRawHours = true;
+    }
+
+    updateTimeFormatCheckbox(window.globalUseRawHours);
+
+    if (!window.skipInitialTimeDisplayRefresh) {
+        // Re-render page time displays with loaded preference.
+        // Page-specific JS registers window.refreshTimeDisplays in its own DOMContentLoaded
+        // handler which may not have run yet when this async fetch resolves, so retry for a
+        // short window using requestAnimationFrame before giving up.
+        (function tryRefresh(attempts) {
+            if (typeof window.refreshTimeDisplays === 'function') {
+                window.refreshTimeDisplays();
+            } else if (attempts > 0) {
+                requestAnimationFrame(function() { tryRefresh(attempts - 1); });
+            }
+        })(30); // ~30 frames ≈ 500 ms at 60 fps — more than enough for page JS to register
+    }
+
+    // Wire up the checkbox
+    const checkbox = document.getElementById('useRawHoursToggle');
+    if (!checkbox) return;
+    checkbox.addEventListener('change', async function() {
+        window.globalUseRawHours = checkbox.checked;
+        updateTimeFormatCheckbox(window.globalUseRawHours);
+
+        // Refresh all time displays on the page
+        if (typeof window.refreshTimeDisplays === 'function') {
+            window.refreshTimeDisplays();
+        }
+
+        // Persist preference to server
+        try {
+            await fetch('/api/goals/update', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ partial_settings: { useRawHours: window.globalUseRawHours } })
+            });
+        } catch (e) {
+            console.warn('Could not save time format preference:', e);
+        }
+    });
+}
+
 // Initialize shared functionality when DOM loads
 document.addEventListener('DOMContentLoaded', function() {
     // Initialize theme toggle
@@ -767,4 +1386,7 @@ document.addEventListener('DOMContentLoaded', function() {
     if (document.getElementById('settingsToggle') && !window.location.pathname.includes('/goals')) {
         new SettingsManager();
     }
+
+    // Initialize time format toggle (async - loads preference from server)
+    initializeTimeFormatToggle();
 });

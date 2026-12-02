@@ -72,6 +72,7 @@ export interface Settings {
 	flashOnMissedLine$: boolean;
 	displayVertical$: boolean;
 	reverseLineOrder$: boolean;
+	alwaysScrollToNewest$: boolean;
 	preserveWhitespace$: boolean;
 	removeAllWhitespace$: boolean;
 	showTimer$: boolean;
@@ -85,13 +86,20 @@ export interface Settings {
 	continuousReconnect$: boolean;
 	showConnectionErrors$: boolean;
 	customCSS$: string;
+	customCSSUrl$: string;
 	autoTranslateLines$: boolean;
 	blurAutoTranslatedLines$: boolean;
 	unblurTLTimer$: number;
 	showScreenshotButton$: boolean;
 	showTranslateButton$: boolean;
 	showAudioButton$: boolean;
-	showGSMCheckboxes$: boolean;
+	trimAudioWithVAD$: boolean;
+	showTrimVideoButton$: boolean;
+	showSaveClipButton$: boolean;
+	trimVideoWithVAD$: boolean;
+	showTrimmedVideoInExplorer$: boolean;
+	showMenuButton$: boolean;
+	showExpiredIcon$: boolean;
 }
 
 export interface ExportedData {
@@ -134,12 +142,46 @@ export enum LineType {
 	TL = 'tl',
 }
 
+export type GSMLineStatus = 'active' | 'timed_out' | 'previous_session' | 'external';
+
 export interface LineItem {
 	id: string;
 	text: string;
 	index?: number;
 	translation?: string;
 	blurTranslation?: boolean;
+	excludedFromStats?: boolean;
+	gsmSessionId?: string;
+	gsmStatus?: GSMLineStatus;
+	sessionBackfill?: boolean;
+	streamSequence?: number;
+	revision?: number;
+	recordState?: 'provisional' | 'frozen' | 'expired';
+}
+
+export interface TextFeedSessionLine {
+	id: string;
+	text: string;
+	excludedFromStats: boolean;
+	streamSequence?: number;
+	revision?: number;
+	recordState?: 'provisional' | 'frozen' | 'expired';
+}
+
+export interface TextFeedSessionSync {
+	sessionId: string;
+	orderedIds: string[];
+	activeIds: string[];
+	timedOutIds: string[];
+	missingLines: TextFeedSessionLine[];
+	requestedIds: string[];
+}
+
+/** A clip saved for later, as listed by GSM's /api/clips. */
+export interface SavedClip {
+	id: string;
+	size_bytes: number;
+	lines: { id: string; text: string }[];
 }
 
 export interface LineItemEditEvent {

@@ -104,7 +104,7 @@ Para guías de preparación completas y detalles de configuración, visita la [W
 
 Este proyecto incluye versiones modificadas de las siguientes librerías, me canse del infierno que son los submodulos, asi que los he incluido de manera directa para manejarlos más fácilmente, todos los créditos a los autores originales:
 
-*   **Texthooker UI**
+*   **TextFeed Page**
     - GSM: https://github.com/bpwhelan/GameSentenceMiner/tree/main/texthooker
     - Original: [Renji-XD/texthooker-ui](https://github.com/Renji-XD/texthooker-ui)  
 
@@ -118,10 +118,6 @@ Este proyecto incluye versiones modificadas de las siguientes librerías, me can
 
 ## Historial de Estrellas
 
-<a href="https://www.star-history.com/#bpwhelan/GameSentenceMiner&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=bpwhelan/GameSentenceMiner&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=bpwhelan/GameSentenceMiner&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=bpwhelan/GameSentenceMiner&type=date&legend=top-left" />
- </picture>
+<a href="https://github.com/bpwhelan/GameSentenceMiner/stargazers">
+  <img alt="Star History Chart" src="../../assets/star-history.svg" />
 </a>

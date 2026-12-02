@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2023-2025  Yomitan Authors
+ * Copyright (C) 2023-2026  Yomitan Authors
  * Copyright (C) 2021-2022  Yomichan Authors
  *
  * This program is free software: you can redistribute it and/or modify
@@ -89,26 +89,39 @@ export function setPermissionsGranted(permissions, shouldHave) {
 export function getAllPermissions() {
     // YomiNinja workaround | Applied at 1737613286523
     return {
-        "origins": [
-            "<all_urls>",
-            "chrome://favicon/*",
-            "file:///*",
-            "http://*/*",
-            "https://*/*"
+        origins: [
+            '<all_urls>',
+            'chrome://favicon/*',
+            'file:///*',
+            'http://*/*',
+            'https://*/*',
         ],
-        "permissions": [
-            "clipboardWrite",
-            "storage",
-            "unlimitedStorage",
-            "webRequest",
-            "webRequestBlocking"
-        ]
+        permissions: [
+            'clipboardWrite',
+            'storage',
+            'unlimitedStorage',
+            'webRequest',
+            'webRequestBlocking',
+            'file',
+            'fileSystem',
+            'fileScheme',
+        ],
     };
+    return new Promise((resolve, reject) => {
+        chrome.permissions.getAll((result) => {
+            const e = chrome.runtime.lastError;
+            if (e) {
+                reject(new Error(e.message));
+            } else {
+                resolve(result);
+            }
+        });
+    });
 }
 
 /**
  * @param {string} fieldValue
- * @returns {string[]}
+ * @returns {chrome.runtime.ManifestPermission[]}
  */
 export function getRequiredPermissionsForAnkiFieldValue(fieldValue) {
     const markers = getFieldMarkers(fieldValue);

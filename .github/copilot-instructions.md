@@ -66,7 +66,7 @@ npm run app:dist  # Creates installer in dist/ using electron-builder
 - **NO manual Python setup needed**: Electron downloads/manages Python via `electron-src/main/python/python_downloader.ts`
 - **Dependencies**: Managed by `uv` (bundled), installed automatically on first run
 - **Local edits**: Changes to `GameSentenceMiner/` are picked up immediately (uses local files, not installed package)
-- **Package management**: `pyproject.toml` defines deps, `uv sync` installs them
+- **Package management**: `pyproject.toml` defines deps; `uv.lock` is authoritative and `uv sync --frozen` installs it
 
 ### Configuration Management
 - **Master config**: `GameSentenceMiner/util/configuration.py::MasterConfig` + `Config` dataclass
@@ -117,7 +117,7 @@ npm run app:dist  # Creates installer in dist/ using electron-builder
 ## Common Gotchas & Debugging
 
 ### Debugging Python Issues
-- **Logs**: Check `~/.config/GameSentenceMiner/logs/gamesentenceminer.log` (or use the logging_config module)
+- **Logs**: Check the newest `~/.config/GameSentenceMiner/logs/gamesentenceminer.<pid>.log` (or use the logging_config module)
 - **Dev mode**: Set `is_dev = True` in `configuration.py` for verbose logging
 - **Crashes**: `crash_log.txt` in project root (if `faulthandler` enabled for beangate dev)
 - **IPC issues**: Check stdout parsing in `pythonIPC.ts`, ensure messages start with `GSMMSG:`
@@ -144,6 +144,6 @@ npm run app:dist  # Creates installer in dist/ using electron-builder
 
 ## Additional Notes
 - **Submodules**: `texthooker/` and `GSM_Overlay/` are separate repos, use `git clone --recurse-submodules`
-- **Node version**: Use NVM with Node 21 (22+ NOT supported)
+- **Node version**: Use NVM with Node 22.22.2 or newer
 - **Windows-first**: macOS/Linux support is WIP (some features Windows-only, e.g., `pygetwindow`, `pywin32`)
 - **Localization**: I18n files in `GameSentenceMiner/locales/*.json`, loaded in PyQt config GUI

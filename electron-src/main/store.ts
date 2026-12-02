@@ -1,8 +1,25 @@
 import Store from "electron-store";
+import type { GameLaunchOptions } from '../shared/game_launcher.js';
+import type { GameBackgroundOptions } from '../shared/game_background.js';
 import { SteamGame } from "./ui/steam.js";
 import {ObsScene} from "./ui/obs.js";
 import { BrowserWindow } from "electron";
+import path from "path";
+import { findAgentScriptById } from "./agent_script_resolver.js";
+import { getBaseDir } from "./data_dir.js";
+import type { DesktopUpdateChangelogPendingRecord } from "../shared/changelog.js";
+import {
+    emptyWindowSceneSwitcherConfig,
+    type WindowSceneSwitcherConfig,
+} from "../shared/window_scene_switcher.js";
+import {
+    getDefaultStabilityOcr,
+    withBasicOcrPlatformDefaults,
+} from "../shared/ocr_defaults.js";
 
+const APP_BASE_DIR = getBaseDir();
+const DEFAULT_AGENT_SCRIPTS_PATH = path.join(APP_BASE_DIR, "agent-scripts", "scripts");
+const DEFAULT_STABILITY_OCR = getDefaultStabilityOcr(process.platform);
 
 interface YuzuConfig {
     emuPath: string;
@@ -41,17 +58,63 @@ interface SteamConfig {
 interface OCRConfig {
     twoPassOCR: boolean;
     optimize_second_scan: boolean;
+    text_appears_instantly?: boolean;
+    advanced_debug_logging?: boolean;
+    useOnlineOcr?: boolean;
     ocr1: string;
     ocr2: string;
+    menuAreaOcrEngine?: "main" | "glens" | "bing";
     scanRate: number;
     language: string;
     ocr_screenshots: boolean;
     furigana_filter_sensitivity: number;
+    defaultSceneFuriganaFilterSensitivity: number;
+    gamepadHotkeysEnabled?: boolean;
     manualOcrHotkey: string;
+    manualOcrGamepad: string;
+    manualOcrDelayMs?: number;
+    manualOcrDelayGamepadOnly?: boolean;
+    menuOcrHotkey?: string;
+    menuOcrGamepad?: string;
     areaSelectOcrHotkey: string;
+    areaSelectOcrGamepad: string;
+    addAreaOcrHotkey: string;
+    addAreaOcrGamepad: string;
+    wholeWindowOcrHotkey: string;
+    wholeWindowOcrGamepad: string;
     globalPauseHotkey: string;
+    globalPauseGamepad: string;
     sendToClipboard: boolean;
+    send_to_clipboard_auto?: boolean | null;
+    send_to_clipboard_menu?: boolean | null;
+    send_to_clipboard_area_select?: boolean | null;
+
     keep_newline: boolean;
+    keep_newline_auto?: boolean | null;
+    keep_newline_menu?: boolean | null;
+    keep_newline_area_select?: boolean | null;
+    obs_capture_preprocess?: "none" | "grayscale" | "grayscale_unsharp";
+    compactBoxes?: boolean;
+    compactBoxesGap?: number;
+    processPriority: 'low' | 'below_normal' | 'normal' | 'above_normal' | 'high';
+    base_scale?: number;
+    duplicate_similarity_threshold?: number;
+    change_detection_threshold?: number;
+    evolving_prefix_similarity_threshold?: number;
+    truncation_compare_threshold_min?: number;
+    truncation_strict_threshold_min?: number;
+    truncation_similarity_margin?: number;
+    truncation_min_length?: number;
+    truncation_min_ratio_percent?: number;
+    subset_chunk_min_length?: number;
+    matching_block_short_chunk_char_limit?: number;
+    matching_block_small_chunk_min_size?: number;
+    matching_block_default_min_size?: number;
+    subset_coverage_floor_percent?: number;
+    subset_coverage_ceiling_percent?: number;
+    subset_coverage_threshold_offset?: number;
+    subset_longest_block_min_chars?: number;
+    subset_longest_block_divisor?: number;
     advancedMode?: boolean;
     scanRate_basic?: number;
     ocr1_advanced?: string;
@@ -64,6 +127,21 @@ export enum HookableGameType {
     VN = "vn",
     Yuzu = "yuzu",
     None = "none"
+}
+
+export type SceneTextHookMode = "none" | "agent" | "textractor" | "luna";
+export type SceneOcrMode = "none" | "auto" | "manual";
+
+export interface SceneLaunchProfile {
+    sceneId?: string;
+    sceneName: string;
+    textHookMode: SceneTextHookMode;
+    ocrMode: SceneOcrMode;
+    launchOverlay: boolean;
+    agentScriptPath: string;
+    launchDelaySeconds: number;
+    /** Linux: path to the game executable, used to locate the Wine/Proton prefix for hooking. */
+    gameExecutablePath?: string;
 }
 
 export interface LaunchableGame {
@@ -89,50 +167,92 @@ interface FrontPageState {
 }
 
 interface StoreConfig {
+    gameLaunchProfiles: Record<string, GameLaunchOptions>;
+    gameBackgroundProfiles: Record<string, GameBackgroundOptions>;
     frontPageState: FrontPageState;
     yuzu: YuzuConfig;
     agentScriptsPath: string;
     textractorPath: string;
+    textractorPath64: string;
+    textractorPath32: string;
+    lunaTranslatorPath: string;
+    sceneLaunchProfiles: SceneLaunchProfile[];
+    sceneLaunchProfilesMigrated: boolean;
+    sceneLaunchAgentScriptsMigrated: boolean;
     startConsoleMinimized: boolean;
     autoUpdateElectron: boolean;
     autoUpdateGSMApp: boolean;
+    autoUpdateOBS: boolean;
+    autoUpdateTexthook: boolean;
     customPythonPackage: string;
+    pythonExtras: string[];
     windowTransparencyToolHotkey: string;
     windowTransparencyTarget: string; // Target window for transparency tool
     runWindowTransparencyToolOnStartup: boolean; // Whether to run the transparency tool on startup
     runOverlayOnStartup: boolean; // Whether to run the overlay on startup
+    runOverlayWithActiveGame: boolean;
+    quitOnWindowClose: boolean; // Whether the main window X button quits instead of hiding to tray
+    textCaptureWizardEnabled: boolean; // Whether to show the text capture wizard after capture setup
     obsOcrScenes: string[];
     pullPreReleases: boolean;
+    preReleaseMetadataAutoEnableApplied: boolean;
     runManualOCROnStartup: boolean;
+    forceManualOcrAllProfiles: boolean; // Turn on manual OCR for every scene/profile not already set to auto OCR
+    ignoreActiveSceneForOcr: boolean; // Keep auto-launched OCR running regardless of the active OBS scene
     visibleTabs: string[]; // Array of visible tab IDs
     statsEndpoint: string; // Stats tab endpoint
+    databaseBackupEnabled: boolean;
+    databaseBackupDirectory: string;
+    databaseBackupRetentionCount: number;
+    locale: string; // UI language code (e.g. "en", "ukr")
+    theme: string; // Renderer UI theme id (daisyUI theme name)
+    seasonalEffectsDisabled: boolean; // Blanket opt out for seasonal icons, themes, and decorations
     pythonPath: string;
     electronAppVersion: string;
+    desktopChangelogSeenVersions: string[];
+    pendingDesktopChangelog: DesktopUpdateChangelogPendingRecord | null;
     VN: VNConfig;
     steam: SteamConfig;
     agentPath: string;
+    launchAgentMinimized: boolean;
+    launchTextractorMinimized: boolean;
+    launchLunaTranslatorMinimized: boolean;
     OCR: OCRConfig;
     hasCompletedSetup: boolean;
+    consoleMode: 'simple' | 'advanced';
+    setupWizardVersion: number;
+    uiMode: 'basic' | 'advanced';
+    windowSceneSwitcher: WindowSceneSwitcherConfig;
 }
 
 export const store = new Store<StoreConfig>({
     defaults: {
+        gameLaunchProfiles: {},
+        gameBackgroundProfiles: {},
         frontPageState: {
             agentEnabled: false,
             ocrEnabled: false,
         },
         yuzu: {
-            emuPath: "C:\\Emulation\\Emulators\\yuzu-windows-msvc\\yuzu.exe",
-            romsPath: `C:\\Emulation\\Yuzu\\Games`,
+            emuPath: "",
+            romsPath: ``,
             launchGameOnStart: "",
             lastGameLaunched: "",
             games: []
         },
-        agentScriptsPath: `E:\\Japanese Stuff\\agent-v0.1.4-win32-x64\\data\\scripts`,
-        textractorPath: `E:\\Japanese Stuff\\Textractor\\Textractor.exe`,
+        agentScriptsPath: DEFAULT_AGENT_SCRIPTS_PATH,
+        textractorPath: ``,
+        textractorPath64: "",
+        textractorPath32: "",
+        lunaTranslatorPath: "",
+        sceneLaunchProfiles: [],
+        sceneLaunchProfilesMigrated: false,
+        sceneLaunchAgentScriptsMigrated: false,
         startConsoleMinimized: false,
         autoUpdateElectron: false,
         autoUpdateGSMApp: false,
+        autoUpdateOBS: false,
+        autoUpdateTexthook: true,
         VN: {
             vns: [],
             textractorPath: "",
@@ -141,6 +261,8 @@ export const store = new Store<StoreConfig>({
         },
         pythonPath: "",
         electronAppVersion: "",
+        desktopChangelogSeenVersions: [],
+        pendingDesktopChangelog: null,
         steam: {
             steamPath: "",
             steamGames: [],
@@ -148,40 +270,448 @@ export const store = new Store<StoreConfig>({
             lastGameLaunched: 0
         },
         agentPath: "",
+        launchAgentMinimized: false,
+        launchTextractorMinimized: false,
+        launchLunaTranslatorMinimized: false,
         OCR: {
             twoPassOCR: true,
             optimize_second_scan: true,
-            ocr1: "oneocr",
-            ocr2: "glens",
+            text_appears_instantly: false,
+            advanced_debug_logging: false,
+            useOnlineOcr: false,
+            ocr1: DEFAULT_STABILITY_OCR,
+            ocr2: DEFAULT_STABILITY_OCR,
+            menuAreaOcrEngine: "main",
             language: "ja",
             ocr_screenshots: false,
             furigana_filter_sensitivity: 0,
+            defaultSceneFuriganaFilterSensitivity: 0,
             manualOcrHotkey: "Ctrl+Shift+G",
+            manualOcrGamepad: "",
+            manualOcrDelayMs: 0,
+            manualOcrDelayGamepadOnly: false,
             areaSelectOcrHotkey: "Ctrl+Shift+O",
+            areaSelectOcrGamepad: "",
+            addAreaOcrHotkey: "Alt+Shift+N",
+            addAreaOcrGamepad: "",
+            wholeWindowOcrHotkey: "Ctrl+Shift+W",
+            wholeWindowOcrGamepad: "",
             globalPauseHotkey: "Ctrl+Shift+P",
+            globalPauseGamepad: "",
             sendToClipboard: false,
+            send_to_clipboard_auto: null,
+            send_to_clipboard_menu: null,
+            send_to_clipboard_area_select: null,
+
             scanRate: 0.5,
             keep_newline: false,
+            keep_newline_auto: null,
+            keep_newline_menu: null,
+            keep_newline_area_select: null,
+            obs_capture_preprocess: "none",
+            compactBoxes: false,
+            compactBoxesGap: 12,
+            processPriority: "normal",
+            base_scale: 0.75,
+            duplicate_similarity_threshold: 80,
+            change_detection_threshold: 20,
+            evolving_prefix_similarity_threshold: 85,
+            truncation_compare_threshold_min: 70,
+            truncation_strict_threshold_min: 75,
+            truncation_similarity_margin: 15,
+            truncation_min_length: 8,
+            truncation_min_ratio_percent: 25,
+            subset_chunk_min_length: 5,
+            matching_block_short_chunk_char_limit: 4,
+            matching_block_small_chunk_min_size: 1,
+            matching_block_default_min_size: 2,
+            subset_coverage_floor_percent: 80,
+            subset_coverage_ceiling_percent: 95,
+            subset_coverage_threshold_offset: 5,
+            subset_longest_block_min_chars: 2,
+            subset_longest_block_divisor: 4,
             advancedMode: false,
             scanRate_basic: 0.5,
-            ocr1_advanced: "oneocr",
+            ocr1_advanced: DEFAULT_STABILITY_OCR,
             ocr2_advanced: "glens",
             scanRate_advanced: 0.5
         },
         customPythonPackage: "GameSentenceMiner",
+        pythonExtras: [],
         windowTransparencyToolHotkey: 'Ctrl+Alt+Y',
         windowTransparencyTarget: '', // Default to empty string if not set
         runWindowTransparencyToolOnStartup: false, // Whether to run the transparency tool on startup
-        runOverlayOnStartup: false, // Whether to run the overlay on startup    
+        runOverlayOnStartup: false, // Whether to run the overlay on startup
+        runOverlayWithActiveGame: false,
+        quitOnWindowClose: false,
+        textCaptureWizardEnabled: true,
         obsOcrScenes: [],
         pullPreReleases: false,
+        preReleaseMetadataAutoEnableApplied: false,
         runManualOCROnStartup: false,
-        visibleTabs: ['launcher', 'stats', 'python', 'console'], // Default all tabs visible
+        forceManualOcrAllProfiles: false,
+        ignoreActiveSceneForOcr: false,
+        visibleTabs: ['launcher', 'stats', 'console'], // Default all tabs visible
         statsEndpoint: 'overview', // Default stats endpoint
+        databaseBackupEnabled: true,
+        databaseBackupDirectory: '',
+        databaseBackupRetentionCount: 2,
+        locale: 'en', // UI language code
+        theme: 'gsm-dark', // Default renderer UI theme
+        seasonalEffectsDisabled: false,
         hasCompletedSetup: false,
+        consoleMode: 'simple', // 'simple' = need-to-know only, 'advanced' = full log
+        setupWizardVersion: 0,
+        uiMode: 'basic',
+        windowSceneSwitcher: emptyWindowSceneSwitcherConfig(),
     },
-    cwd: "electron"
+    cwd: path.join(APP_BASE_DIR, 'electron')
 });
+
+const DEFAULT_SCENE_TEXT_HOOK_MODE: SceneTextHookMode = "none";
+const DEFAULT_SCENE_OCR_MODE: SceneOcrMode = "none";
+const DEFAULT_SCENE_LAUNCH_OVERLAY = false;
+const DEFAULT_SCENE_LAUNCH_DELAY_SECONDS = 0;
+
+function normalizeLaunchDelaySeconds(value: unknown): number {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+        return DEFAULT_SCENE_LAUNCH_DELAY_SECONDS;
+    }
+
+    const clamped = Math.max(0, Math.min(300, value));
+    return Math.round(clamped * 10) / 10;
+}
+
+function isTextHookMode(value: unknown): value is SceneTextHookMode {
+    return value === "none" || value === "agent" || value === "textractor" || value === "luna";
+}
+
+function isSceneOcrMode(value: unknown): value is SceneOcrMode {
+    return value === "none" || value === "auto" || value === "manual";
+}
+
+function normalizeSceneLaunchProfile(value: unknown): SceneLaunchProfile | null {
+    if (!value || typeof value !== "object") {
+        return null;
+    }
+
+    const profile = value as Partial<SceneLaunchProfile>;
+    if (typeof profile.sceneName !== "string" || profile.sceneName.trim().length === 0) {
+        return null;
+    }
+
+    const sceneId =
+        typeof profile.sceneId === "string" && profile.sceneId.trim().length > 0
+            ? profile.sceneId
+            : undefined;
+
+    return {
+        sceneId,
+        sceneName: profile.sceneName.trim(),
+        textHookMode: isTextHookMode(profile.textHookMode)
+            ? profile.textHookMode
+            : DEFAULT_SCENE_TEXT_HOOK_MODE,
+        ocrMode: isSceneOcrMode(profile.ocrMode)
+            ? profile.ocrMode
+            : DEFAULT_SCENE_OCR_MODE,
+        launchOverlay:
+            typeof profile.launchOverlay === "boolean"
+                ? profile.launchOverlay
+                : DEFAULT_SCENE_LAUNCH_OVERLAY,
+        agentScriptPath:
+            typeof profile.agentScriptPath === "string"
+                ? profile.agentScriptPath.trim()
+                : "",
+        launchDelaySeconds: normalizeLaunchDelaySeconds(profile.launchDelaySeconds),
+        gameExecutablePath:
+            typeof profile.gameExecutablePath === "string" && profile.gameExecutablePath.trim().length > 0
+                ? profile.gameExecutablePath.trim()
+                : undefined,
+    };
+}
+
+function profileKey(profile: SceneLaunchProfile): string {
+    if (profile.sceneId) {
+        return `id:${profile.sceneId}`;
+    }
+    return `name:${profile.sceneName}`;
+}
+
+function normalizeSceneLaunchProfiles(value: unknown): SceneLaunchProfile[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+
+    const deduped = new Map<string, SceneLaunchProfile>();
+    for (const entry of value) {
+        const normalized = normalizeSceneLaunchProfile(entry);
+        if (!normalized) {
+            continue;
+        }
+        deduped.set(profileKey(normalized), normalized);
+    }
+
+    return Array.from(deduped.values());
+}
+
+function findSceneLaunchProfileIndex(
+    profiles: SceneLaunchProfile[],
+    sceneId?: string,
+    sceneName?: string
+): number {
+    if (!sceneName) {
+        return -1;
+    }
+
+    return profiles.findIndex((profile) => {
+        if (sceneId && profile.sceneId && profile.sceneId === sceneId) {
+            return true;
+        }
+        return profile.sceneName === sceneName;
+    });
+}
+
+function mergeSceneLaunchProfile(
+    profiles: SceneLaunchProfile[],
+    scene: { id?: string; name?: string },
+    patch: Partial<
+        Pick<
+            SceneLaunchProfile,
+            "textHookMode" | "ocrMode" | "launchOverlay" | "agentScriptPath" | "launchDelaySeconds" | "gameExecutablePath"
+        >
+    >
+): void {
+    if (typeof scene.name !== "string" || scene.name.trim().length === 0) {
+        return;
+    }
+
+    const sceneName = scene.name.trim();
+    const sceneId =
+        typeof scene.id === "string" && scene.id.trim().length > 0
+            ? scene.id
+            : undefined;
+
+    const existingIndex = findSceneLaunchProfileIndex(profiles, sceneId, sceneName);
+
+    const existing =
+        existingIndex >= 0
+            ? profiles[existingIndex]
+            : {
+                  sceneId,
+                  sceneName,
+                  textHookMode: DEFAULT_SCENE_TEXT_HOOK_MODE,
+                  ocrMode: DEFAULT_SCENE_OCR_MODE,
+                  launchOverlay: DEFAULT_SCENE_LAUNCH_OVERLAY,
+                  agentScriptPath: "",
+                launchDelaySeconds: DEFAULT_SCENE_LAUNCH_DELAY_SECONDS,
+                gameExecutablePath: undefined,
+              };
+
+    const next: SceneLaunchProfile = {
+        sceneId: sceneId ?? existing.sceneId,
+        sceneName,
+        textHookMode: patch.textHookMode ?? existing.textHookMode,
+        ocrMode: patch.ocrMode ?? existing.ocrMode,
+        launchOverlay:
+            typeof patch.launchOverlay === "boolean"
+                ? patch.launchOverlay
+                : existing.launchOverlay,
+        agentScriptPath:
+            typeof patch.agentScriptPath === "string"
+                ? patch.agentScriptPath.trim()
+                : existing.agentScriptPath,
+        launchDelaySeconds:
+            typeof patch.launchDelaySeconds === "number"
+                ? normalizeLaunchDelaySeconds(patch.launchDelaySeconds)
+                : existing.launchDelaySeconds,
+        gameExecutablePath:
+            typeof patch.gameExecutablePath === "string"
+                ? (patch.gameExecutablePath.trim() || undefined)
+                : existing.gameExecutablePath,
+    };
+
+    if (existingIndex >= 0) {
+        profiles[existingIndex] = next;
+        return;
+    }
+
+    profiles.push(next);
+}
+
+function collectKnownScenesForMigration(): ObsScene[] {
+    const scenes: ObsScene[] = [];
+
+    const pushScene = (value: unknown) => {
+        if (!value || typeof value !== "object") {
+            return;
+        }
+        const scene = value as Partial<ObsScene>;
+        if (typeof scene.id !== "string" || typeof scene.name !== "string") {
+            return;
+        }
+
+        const alreadyKnown = scenes.some(
+            (entry) => entry.id === scene.id || entry.name === scene.name
+        );
+        if (!alreadyKnown) {
+            scenes.push({ id: scene.id, name: scene.name });
+        }
+    };
+
+    const steamGames = store.get("steam.steamGames", []) as Array<{ scene?: ObsScene }>;
+    steamGames.forEach((game) => pushScene(game.scene));
+
+    const yuzuGames = store.get("yuzu.games", []) as Array<{ scene?: ObsScene }>;
+    yuzuGames.forEach((game) => pushScene(game.scene));
+
+    const vns = store.get("VN.vns", []) as Array<{ scene?: ObsScene }>;
+    vns.forEach((vn) => pushScene(vn.scene));
+
+    const selectedGame = store.get("frontPageState.selectedGame") as LaunchableGame | undefined;
+    if (selectedGame?.scene) {
+        pushScene(selectedGame.scene);
+    }
+
+    return scenes;
+}
+
+function ensureSceneLaunchProfilesMigrated(): void {
+    const profilesMigrated = store.get("sceneLaunchProfilesMigrated", false);
+    const agentScriptsMigrated = store.get("sceneLaunchAgentScriptsMigrated", false);
+    if (profilesMigrated && agentScriptsMigrated) {
+        return;
+    }
+
+    const profiles = normalizeSceneLaunchProfiles(store.get("sceneLaunchProfiles", []));
+    const assignSceneAgentScriptIfMissing = (
+        scene: { id?: string; name?: string } | undefined,
+        scriptPath: string | undefined
+    ) => {
+        if (
+            !scene ||
+            typeof scene.name !== "string" ||
+            typeof scriptPath !== "string"
+        ) {
+            return;
+        }
+
+        const normalizedScriptPath = scriptPath.trim();
+        if (normalizedScriptPath.length === 0) {
+            return;
+        }
+
+        const sceneName = scene.name.trim();
+        if (sceneName.length === 0) {
+            return;
+        }
+
+        const sceneId =
+            typeof scene.id === "string" && scene.id.trim().length > 0
+                ? scene.id.trim()
+                : undefined;
+
+        const existingIndex = findSceneLaunchProfileIndex(
+            profiles,
+            sceneId,
+            sceneName
+        );
+        if (existingIndex >= 0 && profiles[existingIndex].agentScriptPath.trim().length > 0) {
+            return;
+        }
+
+        mergeSceneLaunchProfile(
+            profiles,
+            { id: sceneId, name: sceneName },
+            { agentScriptPath: normalizedScriptPath }
+        );
+    };
+
+    if (!profilesMigrated) {
+        const frontPageState = store.get("frontPageState") as Partial<FrontPageState> | undefined;
+        const selectedGame = frontPageState?.selectedGame;
+        const selectedScene = selectedGame?.scene;
+
+        if (selectedScene) {
+            if (frontPageState?.agentEnabled) {
+                mergeSceneLaunchProfile(profiles, selectedScene, {
+                    textHookMode:
+                        selectedGame?.type === HookableGameType.VN ? "textractor" : "agent",
+                });
+            }
+
+            if (frontPageState?.ocrEnabled) {
+                mergeSceneLaunchProfile(profiles, selectedScene, { ocrMode: "auto" });
+            } else if (store.get("runManualOCROnStartup", false)) {
+                const existingIndex = findSceneLaunchProfileIndex(
+                    profiles,
+                    selectedScene.id,
+                    selectedScene.name
+                );
+                const existing = existingIndex >= 0 ? profiles[existingIndex] : null;
+
+                if (!existing || existing.ocrMode === DEFAULT_SCENE_OCR_MODE) {
+                    mergeSceneLaunchProfile(profiles, selectedScene, { ocrMode: "manual" });
+                }
+            }
+        }
+
+        const obsOcrScenesRaw = store.get("obsOcrScenes", []);
+        const obsOcrScenes = Array.isArray(obsOcrScenesRaw)
+            ? obsOcrScenesRaw.filter((scene): scene is string => typeof scene === "string")
+            : [];
+        const knownScenes = collectKnownScenesForMigration();
+
+        for (const sceneName of obsOcrScenes) {
+            const matchingScenes = knownScenes.filter((scene) => scene.name === sceneName);
+            if (matchingScenes.length === 0) {
+                mergeSceneLaunchProfile(profiles, { name: sceneName }, { ocrMode: "auto" });
+                continue;
+            }
+
+            matchingScenes.forEach((scene) => {
+                mergeSceneLaunchProfile(profiles, scene, { ocrMode: "auto" });
+            });
+        }
+
+        store.set("sceneLaunchProfilesMigrated", true);
+    }
+
+    if (!agentScriptsMigrated) {
+        const steamGames = store.get("steam.steamGames", []) as Array<{
+            scene?: ObsScene;
+            script?: string;
+            runAgent?: boolean;
+        }>;
+        steamGames.forEach((game) => {
+            if (!game.runAgent) {
+                return;
+            }
+            assignSceneAgentScriptIfMissing(game.scene, game.script);
+        });
+
+        const yuzuGames = store.get("yuzu.games", []) as Array<{
+            id?: string;
+            scene?: ObsScene;
+        }>;
+        const agentScriptsPath = store.get("agentScriptsPath", "");
+        if (typeof agentScriptsPath === "string" && agentScriptsPath.trim().length > 0) {
+            yuzuGames.forEach((game) => {
+                if (!game.scene || typeof game.id !== "string" || game.id.trim().length === 0) {
+                    return;
+                }
+                const matchedScript = findAgentScriptById(agentScriptsPath, game.id.trim());
+                if (!matchedScript) {
+                    return;
+                }
+                assignSceneAgentScriptIfMissing(game.scene, matchedScript);
+            });
+        }
+
+        store.set("sceneLaunchAgentScriptsMigrated", true);
+    }
+
+    store.set("sceneLaunchProfiles", normalizeSceneLaunchProfiles(profiles));
+}
 
 export function getFrontPageState(): FrontPageState {
     return store.get('frontPageState');
@@ -195,16 +725,24 @@ export function getAutoUpdateGSMApp(): boolean {
     return store.get("autoUpdateGSMApp");
 }
 
+export function getAutoUpdateTexthook(): boolean {
+    return store.get("autoUpdateTexthook", true);
+}
+
+export function setAutoUpdateTexthook(enabled: boolean): void {
+    store.set("autoUpdateTexthook", enabled);
+}
+
 export function setAutoUpdateGSMApp(autoUpdate: boolean): void {
     store.set("autoUpdateGSMApp", autoUpdate);
 }
 
 export function getAutoUpdateElectron(): boolean {
-    return store.get("autoUpdateGSMApp");
+    return store.get("autoUpdateElectron");
 }
 
 export function setAutoUpdateElectron(autoUpdate: boolean): void {
-    store.set("autoUpdateGSMApp", autoUpdate);
+    store.set("autoUpdateElectron", autoUpdate);
 }
 
 export function getPythonPath(): string {
@@ -223,12 +761,104 @@ export function setElectronAppVersion(version: string): void {
     store.set("electronAppVersion", version);
 }
 
+export function getPendingDesktopChangelog(): DesktopUpdateChangelogPendingRecord | null {
+    const pending = store.get("pendingDesktopChangelog", null);
+    if (!pending || typeof pending !== "object") {
+        return null;
+    }
+
+    const fromVersion = typeof pending.fromVersion === "string" ? pending.fromVersion.trim() : "";
+    const toVersion = typeof pending.toVersion === "string" ? pending.toVersion.trim() : "";
+    if (!fromVersion || !toVersion) {
+        return null;
+    }
+
+    return { fromVersion, toVersion };
+}
+
+export function setPendingDesktopChangelog(record: DesktopUpdateChangelogPendingRecord): void {
+    store.set("pendingDesktopChangelog", {
+        fromVersion: record.fromVersion,
+        toVersion: record.toVersion,
+    });
+}
+
+export function clearPendingDesktopChangelog(toVersion?: string): void {
+    const pending = getPendingDesktopChangelog();
+    if (toVersion && pending?.toVersion !== toVersion) {
+        return;
+    }
+    store.set("pendingDesktopChangelog", null);
+}
+
+export function getDesktopChangelogSeenVersions(): string[] {
+    const seen = store.get("desktopChangelogSeenVersions", []);
+    if (!Array.isArray(seen)) {
+        return [];
+    }
+    return seen
+        .filter((entry): entry is string => typeof entry === "string")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0);
+}
+
+export function hasSeenDesktopChangelog(version: string): boolean {
+    return getDesktopChangelogSeenVersions().includes(version);
+}
+
+export function markDesktopChangelogSeen(version: string): void {
+    const normalized = version.trim();
+    if (!normalized) {
+        return;
+    }
+    const seen = getDesktopChangelogSeenVersions();
+    if (!seen.includes(normalized)) {
+        store.set("desktopChangelogSeenVersions", [...seen, normalized].slice(-50));
+    }
+    clearPendingDesktopChangelog(normalized);
+}
+
 export function getCustomPythonPackage(): string {
     return store.get("customPythonPackage");
 }
 
 export function setCustomPythonPackage(packageName: string): void {
     store.set("customPythonPackage", packageName);
+}
+
+export function getPythonExtras(): string[] {
+    const extras = store.get("pythonExtras", []);
+    if (!Array.isArray(extras)) {
+        return [];
+    }
+    const normalized = extras
+        .filter((extra): extra is string => typeof extra === "string")
+        .map((extra) => extra.trim().toLowerCase())
+        .filter((extra) => extra.length > 0);
+    return Array.from(new Set(normalized));
+}
+
+export function setPythonExtras(extras: string[]): void {
+    const normalized = extras
+        .map((extra) => extra.trim().toLowerCase())
+        .filter((extra) => extra.length > 0);
+    store.set("pythonExtras", Array.from(new Set(normalized)));
+}
+
+export function setPythonExtraEnabled(extra: string, enabled: boolean): void {
+    const normalized = extra.trim().toLowerCase();
+    if (!normalized) {
+        return;
+    }
+    const extras = getPythonExtras();
+    const alreadyEnabled = extras.includes(normalized);
+    if (enabled && !alreadyEnabled) {
+        setPythonExtras([...extras, normalized]);
+        return;
+    }
+    if (!enabled && alreadyEnabled) {
+        setPythonExtras(extras.filter((entry) => entry !== normalized));
+    }
 }
 
 export function getWindowTransparencyToolHotkey(): string {
@@ -256,11 +886,37 @@ export function setRunWindowTransparencyToolOnStartup(run: boolean): void {
 }
 
 export function getRunOverlayOnStartup(): boolean {
-    return store.get("runOverlayOnStartup");
+    return store.get("runOverlayOnStartup") && !getRunOverlayWithActiveGame();
 }
 
 export function setRunOverlayOnStartup(run: boolean): void {
+    if (run) store.set("runOverlayWithActiveGame", false);
     store.set("runOverlayOnStartup", run);
+}
+
+export function getRunOverlayWithActiveGame(): boolean {
+    return store.get("runOverlayWithActiveGame", false);
+}
+
+export function setRunOverlayWithActiveGame(run: boolean): void {
+    if (run) store.set("runOverlayOnStartup", false);
+    store.set("runOverlayWithActiveGame", run);
+}
+
+export function getQuitOnWindowClose(): boolean {
+    return store.get("quitOnWindowClose", false);
+}
+
+export function setQuitOnWindowClose(quitOnClose: boolean): void {
+    store.set("quitOnWindowClose", quitOnClose);
+}
+
+export function getTextCaptureWizardEnabled(): boolean {
+    return store.get("textCaptureWizardEnabled", true);
+}
+
+export function setTextCaptureWizardEnabled(enabled: boolean): void {
+    store.set("textCaptureWizardEnabled", enabled);
 }
 
 export function getObsOcrScenes(): string[] {
@@ -278,6 +934,14 @@ export function setPullPreReleases(pull: boolean): void {
     store.set("pullPreReleases", pull);
 }
 
+export function getPreReleaseMetadataAutoEnableApplied(): boolean {
+    return store.get("preReleaseMetadataAutoEnableApplied", false);
+}
+
+export function setPreReleaseMetadataAutoEnableApplied(applied: boolean): void {
+    store.set("preReleaseMetadataAutoEnableApplied", applied);
+}
+
 export function getRunManualOCROnStartup(): boolean {
     return store.get("runManualOCROnStartup");
 }
@@ -286,8 +950,115 @@ export function setRunManualOCROnStartup(run: boolean): void {
     store.set("runManualOCROnStartup", run);
 }
 
+export function getForceManualOcrAllProfiles(): boolean {
+    return store.get("forceManualOcrAllProfiles", false);
+}
+
+export function setForceManualOcrAllProfiles(force: boolean): void {
+    store.set("forceManualOcrAllProfiles", force);
+}
+
+export function getIgnoreActiveSceneForOcr(): boolean {
+    return store.get("ignoreActiveSceneForOcr", false);
+}
+
+export function setIgnoreActiveSceneForOcr(ignore: boolean): void {
+    store.set("ignoreActiveSceneForOcr", ignore);
+}
+
+export function getWindowSceneSwitcherConfig(): WindowSceneSwitcherConfig {
+    return store.get("windowSceneSwitcher", emptyWindowSceneSwitcherConfig());
+}
+
+export function setWindowSceneSwitcherConfig(config: WindowSceneSwitcherConfig): void {
+    store.set("windowSceneSwitcher", config);
+}
+
+export function getSceneLaunchProfiles(): SceneLaunchProfile[] {
+    ensureSceneLaunchProfilesMigrated();
+    return normalizeSceneLaunchProfiles(store.get("sceneLaunchProfiles", []));
+}
+
+export function setSceneLaunchProfiles(profiles: SceneLaunchProfile[]): void {
+    store.set("sceneLaunchProfiles", normalizeSceneLaunchProfiles(profiles));
+    store.set("sceneLaunchProfilesMigrated", true);
+    store.set("sceneLaunchAgentScriptsMigrated", true);
+}
+
+export function getSceneLaunchProfileForScene(scene: ObsScene): SceneLaunchProfile | null {
+    const profiles = getSceneLaunchProfiles();
+
+    const byIdIndex = profiles.findIndex(
+        (profile) => profile.sceneId && profile.sceneId === scene.id
+    );
+    if (byIdIndex >= 0) {
+        const byId = profiles[byIdIndex];
+        if (byId.sceneName !== scene.name) {
+            profiles[byIdIndex] = { ...byId, sceneName: scene.name };
+            setSceneLaunchProfiles(profiles);
+            return profiles[byIdIndex];
+        }
+        return byId;
+    }
+
+    const byNameIndex = profiles.findIndex((profile) => profile.sceneName === scene.name);
+    if (byNameIndex >= 0) {
+        const upgraded = {
+            ...profiles[byNameIndex],
+            sceneId: scene.id,
+            sceneName: scene.name,
+        };
+        profiles[byNameIndex] = upgraded;
+        setSceneLaunchProfiles(profiles);
+        return upgraded;
+    }
+
+    return null;
+}
+
+export function upsertSceneLaunchProfile(profile: SceneLaunchProfile): void {
+    const normalized = normalizeSceneLaunchProfile(profile);
+    if (!normalized) {
+        return;
+    }
+
+    const profiles = getSceneLaunchProfiles();
+    mergeSceneLaunchProfile(
+        profiles,
+        { id: normalized.sceneId, name: normalized.sceneName },
+        {
+            textHookMode: normalized.textHookMode,
+            ocrMode: normalized.ocrMode,
+            launchOverlay: normalized.launchOverlay,
+            agentScriptPath: normalized.agentScriptPath,
+            launchDelaySeconds: normalized.launchDelaySeconds,
+        }
+    );
+    setSceneLaunchProfiles(profiles);
+}
+
+export function getGameExePathForScene(sceneName: string): string {
+    const name = (sceneName ?? "").trim();
+    if (!name) {
+        return "";
+    }
+    const profiles = getSceneLaunchProfiles();
+    const match = profiles.find((profile) => profile.sceneName === name);
+    return match?.gameExecutablePath ?? "";
+}
+
+export function setGameExePathForScene(sceneName: string, exePath: string): void {
+    const name = (sceneName ?? "").trim();
+    if (!name) {
+        return;
+    }
+    const profiles = getSceneLaunchProfiles();
+    mergeSceneLaunchProfile(profiles, { name }, { gameExecutablePath: exePath ?? "" });
+    setSceneLaunchProfiles(profiles);
+}
+
 export function getVisibleTabs(): string[] {
-    return store.get("visibleTabs", ['launcher', 'stats', 'python', 'console']);
+    return store.get("visibleTabs", ['launcher', 'stats', 'console']);
 }
 
 export function setVisibleTabs(tabs: string[]): void {
@@ -302,6 +1073,32 @@ export function setStatsEndpoint(endpoint: string): void {
     store.set("statsEndpoint", endpoint);
 }
 
+export function getDatabaseBackupEnabled(): boolean {
+    return store.get("databaseBackupEnabled", false) === true;
+}
+
+export function setDatabaseBackupEnabled(enabled: boolean): void {
+    store.set("databaseBackupEnabled", enabled);
+}
+
+export function getDatabaseBackupDirectory(): string {
+    const value = store.get("databaseBackupDirectory", "");
+    return typeof value === "string" ? value.trim() : "";
+}
+
+export function setDatabaseBackupDirectory(directory: string): void {
+    store.set("databaseBackupDirectory", directory.trim());
+}
+
+export function getDatabaseBackupRetentionCount(): number {
+    const value = Number(store.get("databaseBackupRetentionCount", 2));
+    return Number.isFinite(value) ? Math.max(1, Math.min(1000, Math.trunc(value))) : 2;
+}
+
+export function setDatabaseBackupRetentionCount(count: number): void {
+    store.set("databaseBackupRetentionCount", Math.max(1, Math.min(1000, Math.trunc(count))));
+}
+
 export function getIconStyle(): string {
     return store.get("iconStyle") || "gsm";
 }
@@ -310,12 +1107,73 @@ export function setIconStyle(style: string): void {
     store.set("iconStyle", style);
 }
 
+export function getLocale(): string {
+    return store.get("locale", "en");
+}
+
+export function setLocale(locale: string): void {
+    store.set("locale", locale);
+}
+
+export function getTheme(): string {
+    return store.get("theme") || "gsm-dark";
+}
+
+export function getSeasonalEffectsDisabled(): boolean {
+    return store.get('seasonalEffectsDisabled') === true;
+}
+
+export function setSeasonalEffectsDisabled(disabled: boolean): void {
+    if (getSeasonalEffectsDisabled() === disabled) return;
+    store.set('seasonalEffectsDisabled', disabled);
+    for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+            window.webContents.send('settings.seasonalEffectsChanged', disabled);
+        }
+    }
+}
+
+export function setTheme(theme: string): void {
+    const nextTheme = theme || "gsm-dark";
+    if (getTheme() === nextTheme) return;
+    store.set("theme", nextTheme);
+    for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+            window.webContents.send('settings.themeChanged', nextTheme);
+        }
+    }
+}
+
 export function getHasCompletedSetup(): boolean {
     return store.get("hasCompletedSetup");
 }
 
 export function setHasCompletedSetup(completed: boolean): void {
     store.set("hasCompletedSetup", completed);
+}
+
+export function getConsoleMode(): 'simple' | 'advanced' {
+    return store.get("consoleMode") || 'simple';
+}
+
+export function setConsoleMode(mode: 'simple' | 'advanced'): void {
+    store.set("consoleMode", mode);
+}
+
+export function getSetupWizardVersion(): number {
+    return store.get("setupWizardVersion") || 0;
+}
+
+export function setSetupWizardVersion(version: number): void {
+    store.set("setupWizardVersion", version);
+}
+
+export function getUiMode(): 'basic' | 'advanced' {
+    return store.get("uiMode") || 'basic';
+}
+
+export function setUiMode(mode: 'basic' | 'advanced'): void {
+    store.set("uiMode", mode);
 }
 
 //OCR
@@ -328,7 +1186,22 @@ export function setKeepNewline(keep: boolean): void {
 }
 
 export function getOCRConfig(): OCRConfig {
-    return store.get("OCR");
+    let config = store.get("OCR");
+    config = {
+        ...config,
+        addAreaOcrHotkey: config.addAreaOcrHotkey ?? "Alt+Shift+N",
+        addAreaOcrGamepad: config.addAreaOcrGamepad ?? "",
+    };
+    if (config.menuOcrHotkey === undefined) {
+        config = {
+            ...config,
+            menuOcrHotkey: config.manualOcrHotkey || "Ctrl+Shift+G",
+            menuOcrGamepad: config.manualOcrGamepad || "",
+            manualOcrHotkey: "Ctrl+Shift+M",
+            manualOcrGamepad: "",
+        };
+    }
+    return withBasicOcrPlatformDefaults(config, process.platform);
 }
 
 export function setOCRConfig(config: OCRConfig): void {
@@ -344,7 +1217,7 @@ export function setTwoPassOCR(twoPass: boolean): void {
 }
 
 export function getOCR1(): string {
-    return store.get("OCR.ocr1");
+    return getOCRConfig().ocr1;
 }
 
 export function setOCR1(ocr: string): void {
@@ -352,7 +1225,7 @@ export function setOCR1(ocr: string): void {
 }
 
 export function getOCR2(): string {
-    return store.get("OCR.ocr2");
+    return getOCRConfig().ocr2;
 }
 
 export function setOCR2(ocr: string): void {
@@ -413,6 +1286,14 @@ export function getAreaSelectOcrHotkey(): string {
 
 export function setAreaSelectOcrHotkey(hotkey: string): void {
     store.set("OCR.areaSelectOcrHotkey", hotkey);
+}
+
+export function getWholeWindowOcrHotkey(): string {
+    return store.get("OCR.wholeWindowOcrHotkey");
+}
+
+export function setWholeWindowOcrHotkey(hotkey: string): void {
+    store.set("OCR.wholeWindowOcrHotkey", hotkey);
 }
 
 export function setOptimizeSecondScan(optimize: boolean): void {
@@ -481,7 +1362,10 @@ export function setYuzuGamesConfig(games: YuzuGame[]): void {
 
 // Agent scripts path getters and setters
 export function getAgentScriptsPath(): string {
-    return store.get('agentScriptsPath');
+    const configuredPath = store.get('agentScriptsPath');
+    return typeof configuredPath === "string" && configuredPath.trim().length > 0
+        ? configuredPath
+        : DEFAULT_AGENT_SCRIPTS_PATH;
 }
 
 export function setAgentScriptsPath(path: string): void {
@@ -496,20 +1380,36 @@ export function getAgentPath(): string {
     return store.get('agentPath');
 }
 
+export function getLaunchAgentMinimized(): boolean {
+    return store.get("launchAgentMinimized", false);
+}
+
+export function setLaunchAgentMinimized(shouldMinimize: boolean): void {
+    store.set("launchAgentMinimized", shouldMinimize);
+}
+
+export function getLaunchTextractorMinimized(): boolean {
+    return store.get("launchTextractorMinimized", false);
+}
+
+export function setLaunchTextractorMinimized(shouldMinimize: boolean): void {
+    store.set("launchTextractorMinimized", shouldMinimize);
+}
+
+export function getLaunchLunaTranslatorMinimized(): boolean {
+    return store.get("launchLunaTranslatorMinimized", false);
+}
+
+export function setLaunchLunaTranslatorMinimized(shouldMinimize: boolean): void {
+    store.set("launchLunaTranslatorMinimized", shouldMinimize);
+}
+
 export function getStartConsoleMinimized(): boolean {
     return store.get("startConsoleMinimized");
 }
 
 export function setStartConsoleMinimized(shouldMinimize: boolean): void {
     store.set("startConsoleMinimized", shouldMinimize);
-}
-
-export function setShowYuzuTab(shouldShow: boolean): void {
-    store.set("showYuzuTab", shouldShow);
-}
-
-export function getShowYuzuTab(): boolean {
-    return store.get("showYuzuTab");
 }
 
 export function getVNs(): VN[] {
@@ -521,11 +1421,55 @@ export function setVNs(vns: VN[]): void {
 }
 
 export function getTextractorPath(): string {
-    return store.get("VN.textractorPath");
+    const vnPath = store.get("VN.textractorPath");
+    if (typeof vnPath === "string" && vnPath.trim().length > 0) {
+        return vnPath;
+    }
+
+    const x64Path = store.get("textractorPath64");
+    if (typeof x64Path === "string" && x64Path.trim().length > 0) {
+        return x64Path;
+    }
+
+    return store.get("textractorPath", "");
 }
 
 export function setTextractorPath(path: string): void {
-    store.set("VN.textractorPath", path);
+    const nextPath = path || "";
+    store.set("VN.textractorPath", nextPath);
+    store.set("textractorPath64", nextPath);
+    store.set("textractorPath", nextPath);
+}
+
+export function getTextractorPath64(): string {
+    const configured = store.get("textractorPath64", "");
+    if (typeof configured === "string" && configured.trim().length > 0) {
+        return configured;
+    }
+    return getTextractorPath();
+}
+
+export function setTextractorPath64(path: string): void {
+    const nextPath = path || "";
+    store.set("textractorPath64", nextPath);
+    store.set("VN.textractorPath", nextPath);
+    store.set("textractorPath", nextPath);
+}
+
+export function getTextractorPath32(): string {
+    return store.get("textractorPath32", "");
+}
+
+export function setTextractorPath32(path: string): void {
+    store.set("textractorPath32", path || "");
+}
+
+export function getLunaTranslatorPath(): string {
+    return store.get("lunaTranslatorPath", "");
+}
+
+export function setLunaTranslatorPath(path: string): void {
+    store.set("lunaTranslatorPath", path || "");
 }
 
 export function getLaunchVNOnStart(): string {

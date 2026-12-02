@@ -19,7 +19,7 @@ That's it! This will build the TypeScript files and launch the Electron applicat
 
 ### Node.js Version Management with NVM
 
-**Important**: GSM loosely requires Node.js version 21 (I had 21 installed when I built it). I strongly recommend using Node Version Manager (NVM) to manage your Node.js installation. All I know is that 24 DOES NOT work.
+**Important**: GSM loosely requires Node.js version 22 (I had 22 installed when I built it). I strongly recommend using Node Version Manager (NVM) to manage your Node.js installation. All I know is that 24 DOES NOT work.
 
 #### Installing NVM
 
@@ -32,13 +32,13 @@ That's it! This will build the TypeScript files and launch the Electron applicat
 
 https://github.com/nvm-sh/nvm
 
-#### Setting up Node.js 21
+#### Setting up Node.js 22
 
 Once NVM is installed, set up the correct Node.js version:
 
 ```bash
-nvm install 21
-nvm use 21
+nvm install 22
+nvm use 22
 ```
 
 You can verify your Node.js version with:
@@ -64,11 +64,19 @@ node --version
 
 2. **Setup Environment**
    ```bash
-   nvm use 21
+   nvm use 22
    npm install
    ```
 
-3. **Make Changes**
+3. **Install Python Dev Tooling**
+   ```bash
+   uv lock --check
+   uv sync --frozen --extra dev
+   uv run --frozen pre-commit install
+   ```
+   This requires [`uv`](https://docs.astral.sh/uv/) and installs the repo's Python formatter plus a pre-commit hook that auto-formats staged Python files for you.
+
+4. **Make Changes**
    - Edit TypeScript files in `electron-src/`
    - Edit Python files in `GameSentenceMiner/` as needed
    - Use `npm run start` to build and test your changes
@@ -91,9 +99,27 @@ GameSentenceMiner/
 
 GSM includes Python components that handle OCR, AI integration, and other backend functionality. **Important**: The Python code runs using GSM's managed Python installation, not your system Python. This means:
 
-- Python dependencies are managed by GSM itself
+- Runtime Python dependencies are managed by GSM itself
 - Local changes to Python files in `GameSentenceMiner/` will be used during development
-- No need to install Python packages manually - GSM handles this internally
+- Contributor-only dev tooling such as Ruff and pre-commit can be installed locally with `uv sync --frozen --extra dev`
+
+### Python Formatting
+
+Python formatting is enforced with Ruff across the normal Python contribution surface:
+
+- `GameSentenceMiner/`
+- `tests/`
+- `scripts/`
+- `concat_proj.py`
+
+Generated protobuf files under `GameSentenceMiner/owocr/owocr/lens_protos/` are excluded.
+
+Useful commands:
+
+```bash
+uv run ruff format GameSentenceMiner tests scripts concat_proj.py
+uv run pre-commit run --all-files
+```
 
 <!-- ## 🧪 Testing
 
@@ -133,7 +159,7 @@ Before implementing new features:
 ### Common Issues
 
 **Build Failures:**
-- Ensure you're using Node.js 21: `node --version`
+- Ensure you're using Node.js 22: `node --version`
 - Clear node_modules and reinstall: `rm -rf node_modules && npm install`
 
 **Electron Not Starting:**
@@ -168,4 +194,3 @@ Thank you for contributing to GameSentenceMiner! Your efforts help make language
 In Python:
 * info() and errror() are sent to the console
 * info(), error(), and debug() are all sent to log file
-

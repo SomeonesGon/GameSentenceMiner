@@ -1,6 +1,6 @@
-import {exec, execFile} from 'child_process';
+import {execFile} from 'child_process';
 import {BrowserWindow, ipcMain, dialog} from 'electron';
-import {getAssetsDir, getPidByProcessName} from '../util.js';
+import { getAssetsDir, getPidByProcessName, getSecureWebPreferences } from '../util.js';
 import {isQuitting, mainWindow} from '../main.js';
 import {
     getSteamGames,
@@ -12,14 +12,15 @@ import {
     setSteamGames,
     getAgentPath,
     getAgentScriptsPath,
+    getLaunchAgentMinimized,
     getLastSteamGameLaunched,
     setLastSteamGameLaunched,
     getTextractorPath,
 } from '../store.js';
 import path from "path";
 import {getCurrentScene, ObsScene} from "./obs.js";
-import * as fs from "fs";
-import Fuse from 'fuse.js'
+import { listAgentScriptFiles } from "../agent_script_resolver.js";
+import { scoreAgentScriptForQuery } from "../../shared/agent_scripts.js";
 
 export let steamWindow: BrowserWindow | null = null;
 export let gameConfigWindow: BrowserWindow | null = null;
@@ -40,14 +41,15 @@ export interface SteamGame {
 function launchSteamGame(gameIdOrExecutable: number | string): number | null {
     try {
         if (typeof gameIdOrExecutable === 'number') {
-            let process = execFile(getSteamPath(), ['-applaunch', gameIdOrExecutable.toString()]);
+            let process = execFile(getSteamPath(), ['-applaunch', gameIdOrExecutable.toString()], (error) => {
+                if (error) console.error('Error launching Steam game:', error);
+            });
             return process.pid ?? null;
         } else {
             const executableDir = path.dirname(gameIdOrExecutable);
-            let process = execFile(gameIdOrExecutable, [], { cwd: executableDir });
-            if (!process.pid) {
-                process = exec(gameIdOrExecutable, { cwd: executableDir });
-            }
+            let process = execFile(gameIdOrExecutable, [], { cwd: executableDir }, (error) => {
+                if (error) console.error('Error launching game executable:', error);
+            });
             return process.pid ?? null;
         }
     } catch (error) {
@@ -65,7 +67,7 @@ function runAgentScript(name: string, steamPid: number, gameScript: string) {
 
     const command = `"${getAgentPath()}" --script="${gameScript}" --pname=${steamPid}`;
     console.log(command);
-    exec(command, (error) => {
+    execFile(getAgentPath(), [`--script=${gameScript}`, `--pname=${steamPid}`], { windowsHide: getLaunchAgentMinimized() }, (error) => {
         if (error) {
             console.error(`Error running agent script:`, error);
         }
@@ -123,11 +125,9 @@ export function openSteamWindow() {
     steamWindow = new BrowserWindow({
         width: 1000,
         height: 800,
-        webPreferences: {
-            nodeIntegration: true,
-            contextIsolation: false,
-            devTools: true,
-        },
+        minWidth: 800,
+        minHeight: 500,
+        webPreferences: getSecureWebPreferences(),
     });
 
     steamWindow.loadFile(path.join(getAssetsDir(), 'steam.html'));
@@ -271,12 +271,11 @@ export function registerSteamIPC() {
             gameConfigWindow = new BrowserWindow({
                 width: 1280,
                 height: 1000,
+                minWidth: 800,
+                minHeight: 500,
                 parent: mainWindow,
                 modal: true,
-                webPreferences: {
-                    nodeIntegration: true,
-                    contextIsolation: false,
-                },
+                webPreferences: getSecureWebPreferences(),
             });
 
             gameConfigWindow.loadFile(path.join(getAssetsDir(), 'steamConfig.html'));
@@ -331,17 +330,20 @@ export function registerSteamIPC() {
                         const agentScriptsPath = getAgentScriptsPath();
 
                         try {
-                            const files = await fs.promises.readdir(agentScriptsPath);
+                            const bestMatch = listAgentScriptFiles(agentScriptsPath)
+                                .map((scriptPath) => ({
+                                    path: scriptPath,
+                                    score: scoreAgentScriptForQuery(gameName, scriptPath),
+                                }))
+                                .filter((candidate) => candidate.score < 1)
+                                .sort((left, right) => {
+                                    if (left.score !== right.score) {
+                                        return left.score - right.score;
+                                    }
+                                    return left.path.localeCompare(right.path);
+                                })[0]?.path;
 
-                            const fuse = new Fuse(files, {
-                                keys: ['name'],
-                                threshold: 0.6
-                            });
-
-                            const results = fuse.search(gameName);
-
-                            if (results.length > 0) {
-                                const bestMatch = path.join(agentScriptsPath, results[0].item);
+                            if (bestMatch) {
                                 // Option 1: Pre-populate in UI (you'd need to send this back to the renderer)
                                 // return { status: "success", message: "Likely match found", path: bestMatch };
 

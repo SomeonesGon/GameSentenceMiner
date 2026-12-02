@@ -1,19 +1,37 @@
 import { BehaviorSubject, NEVER, Subscription, filter, switchMap } from 'rxjs';
 import {
 	continuousReconnect$,
+	lineData$,
+	maxLines$,
 	newLine$,
 	reconnectSecondarySocket$,
 	reconnectSocket$,
 	secondarySocketState$,
 	secondaryWebsocketUrl$,
 	socketState$,
+	textfeedSessionSync$,
+	texthookerAudioEvents$,
 	websocketUrl$,
 } from './stores/stores';
 
+import {
+	isGSMTextFeedWebSocketUrl,
+	normalizeGSMWebSocketUrl,
+	resolveGSMWebSocketFallbackUrl,
+} from './gsm';
+import { getTextFeedSessionSyncLineLimit } from './session-sync';
 import { LineType } from './types';
 
 export class SocketConnection {
-	private websocketUrl: string;
+	private isPrimary: boolean;
+
+	private websocketUrl = '';
+
+	private configuredWebsocketUrl = '';
+
+	private fallbackLookupInFlight = false;
+
+	private manualDisconnectRequested = false;
 
 	private socket: WebSocket | undefined;
 
@@ -21,11 +39,21 @@ export class SocketConnection {
 
 	private subscriptions: Subscription[] = [];
 
+	private textFeedSyncRequestedIds = new Map<string, string[]>();
+
 	constructor(isPrimary = true) {
+		this.isPrimary = isPrimary;
 		this.socketState = isPrimary ? socketState$ : secondarySocketState$;
+		const websocketUrlStore = isPrimary ? websocketUrl$ : secondaryWebsocketUrl$;
 		this.subscriptions.push(
-			(isPrimary ? websocketUrl$ : secondaryWebsocketUrl$).subscribe((websocketUrl) => {
+			websocketUrlStore.subscribe((websocketUrl) => {
+				const normalizedUrl = isPrimary ? normalizeGSMWebSocketUrl(websocketUrl) : websocketUrl;
+				if (normalizedUrl !== websocketUrl) {
+					websocketUrlStore.next(normalizedUrl);
+					return;
+				}
 				if (websocketUrl !== this.websocketUrl) {
+					this.configuredWebsocketUrl = websocketUrl;
 					this.websocketUrl = websocketUrl;
 					this.reloadSocket();
 				}
@@ -35,12 +63,12 @@ export class SocketConnection {
 					switchMap((continuousReconnect) =>
 						continuousReconnect
 							? (isPrimary ? reconnectSocket$ : reconnectSecondarySocket$).pipe(
-									filter(() => this.socket?.readyState === 3)
-							  )
-							: NEVER
-					)
+									filter(() => this.socket?.readyState === 3),
+								)
+							: NEVER,
+					),
 				)
-				.subscribe(() => this.reloadSocket())
+				.subscribe(() => this.reloadSocket()),
 		);
 	}
 
@@ -49,7 +77,8 @@ export class SocketConnection {
 	}
 
 	connect() {
-		if (this.socket?.readyState < 2) {
+		this.manualDisconnectRequested = false;
+		if ((this.socket?.readyState ?? WebSocket.CLOSED) < WebSocket.CLOSING) {
 			return;
 		}
 
@@ -62,8 +91,8 @@ export class SocketConnection {
 
 		try {
 			this.socket = new WebSocket(this.websocketUrl);
-			this.socket.onopen = this.updateSocketState.bind(this);
-			this.socket.onclose = this.updateSocketState.bind(this);
+			this.socket.onopen = this.handleOpen.bind(this);
+			this.socket.onclose = this.handleClose.bind(this);
 			this.socket.onmessage = this.handleMessage.bind(this);
 		} catch (error) {
 			this.socketState.next(3);
@@ -71,6 +100,7 @@ export class SocketConnection {
 	}
 
 	disconnect() {
+		this.manualDisconnectRequested = true;
 		if (this.socket?.readyState === 1) {
 			this.socket.close(1000, 'User Request');
 		}
@@ -98,22 +128,177 @@ export class SocketConnection {
 		this.socketState.next(this.socket.readyState);
 	}
 
+	private handleClose() {
+		const closedSocket = this.socket;
+		this.updateSocketState();
+		if (!closedSocket) return;
+		void this.tryGSMFallback(closedSocket);
+	}
+
+	private async tryGSMFallback(closedSocket: WebSocket) {
+		if (
+			!this.isPrimary ||
+			this.manualDisconnectRequested ||
+			this.fallbackLookupInFlight ||
+			this.socket !== closedSocket ||
+			!isGSMTextFeedWebSocketUrl(this.configuredWebsocketUrl)
+		) {
+			return;
+		}
+
+		this.fallbackLookupInFlight = true;
+		try {
+			const fallbackUrl = await resolveGSMWebSocketFallbackUrl(this.configuredWebsocketUrl);
+			if (
+				fallbackUrl &&
+				fallbackUrl !== this.websocketUrl &&
+				this.socket === closedSocket &&
+				closedSocket.readyState === WebSocket.CLOSED
+			) {
+				this.websocketUrl = fallbackUrl;
+				this.reloadSocket();
+			}
+		} finally {
+			this.fallbackLookupInFlight = false;
+		}
+	}
+
+	private handleOpen() {
+		this.updateSocketState();
+
+		if (!this.isPrimary || !this.socket || !isGSMTextFeedWebSocketUrl(this.websocketUrl)) {
+			return;
+		}
+
+		this.socket.send(
+			JSON.stringify({
+				event: 'text_v2_snapshot_request',
+				after_sequence: Math.max(0, ...lineData$.getValue().map((line) => line.streamSequence ?? 0)),
+				max_lines: getTextFeedSessionSyncLineLimit(maxLines$.getValue()),
+			}),
+		);
+	}
+
 	private handleMessage(event: MessageEvent) {
 		let line = event.data;
-
-
+		let payload: Record<string, any> | undefined;
 
 		try {
-			if (JSON.parse(event.data)?.event === LineType.RESETCHECKBOXES) {
+			payload = JSON.parse(event.data);
+		} catch (_) {
+			payload = undefined;
+		}
+
+		if (payload?.event) {
+			if (payload.event === 'text_v2_snapshot') {
+				const lines = (Array.isArray(payload.lines) ? payload.lines : []).sort(
+					(a, b) => Number(a?.stream_sequence ?? 0) - Number(b?.stream_sequence ?? 0),
+				);
+				const sessionId = typeof payload.session_id === 'string' ? payload.session_id : '';
+				const orderedIds = lines.filter((item) => typeof item?.id === 'string').map((item) => item.id);
+				textfeedSessionSync$.next({
+					sessionId,
+					orderedIds,
+					activeIds: lines
+						.filter((item) => item?.state !== 'expired' && typeof item?.id === 'string')
+						.map((item) => item.id),
+					timedOutIds: lines
+						.filter((item) => item?.state === 'expired' && typeof item?.id === 'string')
+						.map((item) => item.id),
+					missingLines: lines
+						.filter((item) => typeof item?.id === 'string' && typeof item?.text === 'string')
+						.map((item) => ({
+							id: item.id,
+							text: item.text,
+							excludedFromStats: Boolean(item.excluded_from_stats),
+							streamSequence: Number(item.stream_sequence ?? 0),
+							revision: Number(item.revision ?? 1),
+							recordState: item.state,
+						})),
+					// A v2 snapshot covers only the retained replay window, not all
+					// persisted history. Missing local IDs must not be deleted.
+					requestedIds: [],
+				});
+				return;
+			}
+			if (
+				payload.event === 'text_v2_append' ||
+				payload.event === 'text_v2_update' ||
+				payload.event === 'text_v2_freeze' ||
+				payload.event === 'text_v2_expire'
+			) {
+				this.emitV2Line(payload.data);
+				return;
+			}
+			if (payload.event === 'textfeed_session_sync') {
+				const lines = Array.isArray(payload.lines) ? payload.lines : [];
+				const sessionId = typeof payload.session_id === 'string' ? payload.session_id : '';
+				textfeedSessionSync$.next({
+					sessionId,
+					orderedIds: Array.isArray(payload.ordered_ids) ? payload.ordered_ids : [],
+					activeIds: Array.isArray(payload.active_ids) ? payload.active_ids : [],
+					timedOutIds: Array.isArray(payload.timed_out_ids) ? payload.timed_out_ids : [],
+					missingLines: lines
+						.filter(
+							(item) =>
+								typeof item?.data?.id === 'string' &&
+								typeof (item?.sentence ?? item?.data?.text) === 'string',
+						)
+						.map((item) => ({
+							id: item.data.id,
+							text: item.sentence ?? item.data.text,
+							excludedFromStats: Boolean(item.data.excluded_from_stats),
+						})),
+					requestedIds: this.textFeedSyncRequestedIds.get(sessionId) ?? [],
+				});
+				this.textFeedSyncRequestedIds.delete(sessionId);
+				return;
+			}
+			if (payload.event === LineType.RESETCHECKBOXES) {
 				newLine$.next(['', LineType.RESETCHECKBOXES, '']);
 				return;
 			}
-			line = JSON.parse(event.data)?.sentence || event.data;
-		} catch (_) {
-			// no-op
+			if (payload.event === 'reset_buttons' || /^(audio|clip)_/.test(String(payload.event))) {
+				texthookerAudioEvents$.next(payload);
+				return;
+			}
 		}
-		const id = JSON.parse(event.data)?.data?.id || '';
 
-		newLine$.next([line, LineType.SOCKET, id]);
+		line = payload?.sentence || event.data;
+		const isGSMLine = payload?.event === 'text_received' && typeof payload?.data?.id === 'string';
+		const id = isGSMLine && payload ? payload.data.id : '';
+		const streamSequence = isGSMLine ? Number(payload?.data?.stream_sequence ?? Number.NaN) : Number.NaN;
+		const revision = isGSMLine ? Number(payload?.data?.revision ?? Number.NaN) : Number.NaN;
+		const lineMeta =
+			payload?.data && typeof payload.data === 'object'
+				? {
+						excludedFromStats: Boolean(payload.data.excluded_from_stats),
+						gsmSessionId: typeof payload.data.session_id === 'string' ? payload.data.session_id : undefined,
+						gsmStatus: isGSMLine ? ('active' as const) : ('external' as const),
+						...(Number.isFinite(streamSequence) ? { streamSequence } : {}),
+						...(Number.isFinite(revision) ? { revision } : {}),
+						...(typeof payload.data.state === 'string' ? { recordState: payload.data.state } : {}),
+				  }
+				: { gsmStatus: 'external' as const };
+
+		newLine$.next([line, LineType.SOCKET, id, lineMeta]);
+	}
+
+	private emitV2Line(data: Record<string, any> | undefined, sessionBackfill = false) {
+		if (!data || typeof data.id !== 'string' || typeof data.text !== 'string') return;
+		newLine$.next([
+			data.text,
+			LineType.SOCKET,
+			data.id,
+			{
+				excludedFromStats: Boolean(data.excluded_from_stats),
+				gsmSessionId: typeof data.session_id === 'string' ? data.session_id : undefined,
+				gsmStatus: data.state === 'expired' ? 'timed_out' : 'active',
+				streamSequence: Number(data.stream_sequence ?? 0),
+				revision: Number(data.revision ?? 1),
+				recordState: data.state,
+				sessionBackfill,
+			},
+		]);
 	}
 }

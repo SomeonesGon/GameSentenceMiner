@@ -1,0 +1,1049 @@
+// @vitest-environment jsdom
+
+import React from 'react';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+    INSTALL_STAGE_DEFINITIONS,
+    type InstallSessionSnapshot,
+    type InstallStageState,
+} from '../../shared/install_session.js';
+import type { DesktopUpdateChangelogSnapshot } from '../../shared/changelog.js';
+
+const invokeMock = vi.fn();
+const sendMock = vi.fn();
+const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+const terminalWriteMock = vi.hoisted(() => vi.fn());
+const terminalCreateMock = vi.hoisted(() => vi.fn());
+
+vi.mock('@xterm/addon-fit', () => ({
+    FitAddon: class {
+        fit() {}
+    },
+}));
+
+vi.mock('@xterm/xterm', () => ({
+    Terminal: class {
+        constructor(options: unknown) { terminalCreateMock(options); }
+        loadAddon() {}
+        open() {}
+        write(data: string) { terminalWriteMock(data); }
+        dispose() {}
+        hasSelection() {
+            return false;
+        }
+        getSelection() {
+            return '';
+        }
+        select() {}
+        attachCustomKeyEventHandler() {
+            return true;
+        }
+    },
+}));
+
+vi.mock('./components/tabs/GameAutomationTab', () => ({
+    GameAutomationTab: ({ active }: { active: boolean }) => (active ? <div>Game Automation Tab</div> : null),
+}));
+
+vi.mock('./components/tabs/SettingsTab', () => ({
+    SettingsTab: ({ active }: { active: boolean }) => (active ? <div>Settings Tab</div> : null),
+}));
+
+vi.mock('./components/tabs/OCRTab', () => ({
+    OCRTab: ({ active }: { active: boolean }) => (active ? <div>OCR Tab</div> : null),
+}));
+
+vi.mock('./components/tabs/HomeTab', () => ({
+    HomeTab: ({ active }: { active: boolean }) => (active ? <div>Home Tab</div> : null),
+}));
+
+vi.mock('./components/tabs/SpeechRecognitionTab', () => ({
+    SpeechRecognitionTab: ({ active }: { active: boolean }) =>
+        active ? <div>Speech Recognition Tab</div> : null,
+}));
+
+vi.mock('./components/SetupWizard', () => ({
+    SetupWizard: () => null,
+}));
+
+function createSnapshot(
+    status: 'running' | 'failed' = 'running',
+    origin: InstallSessionSnapshot['origin'] = 'startup'
+): InstallSessionSnapshot {
+    const stages: InstallStageState[] = INSTALL_STAGE_DEFINITIONS.map((definition) => ({
+        id: definition.id,
+        label: definition.label,
+        weight: definition.weight,
+        status: 'pending',
+        progressKind: 'indeterminate',
+        progress: null,
+        message: '',
+        downloadedBytes: null,
+        totalBytes: null,
+        startedAt: null,
+        finishedAt: null,
+        error: null,
+    }));
+
+    const ffmpegStage = stages.find((stage) => stage.id === 'ffmpeg');
+    const finalizeStage = stages.find((stage) => stage.id === 'finalize');
+    if (!ffmpegStage || !finalizeStage) {
+        throw new Error('Missing expected install stages for test.');
+    }
+
+    ffmpegStage.status = status === 'failed' ? 'failed' : 'running';
+    ffmpegStage.progressKind = 'bytes';
+    ffmpegStage.progress = 0.5;
+    ffmpegStage.message = status === 'failed' ? 'FFmpeg download failed.' : 'Downloading FFmpeg...';
+    ffmpegStage.downloadedBytes = 2048;
+    ffmpegStage.totalBytes = 4096;
+    ffmpegStage.error = status === 'failed' ? 'Connection reset' : null;
+    ffmpegStage.startedAt = 1;
+    ffmpegStage.finishedAt = status === 'failed' ? 2 : null;
+
+    finalizeStage.status = status === 'failed' ? 'pending' : 'running';
+    finalizeStage.progressKind = 'estimated';
+    finalizeStage.progress = status === 'failed' ? null : 0.2;
+    finalizeStage.message = status === 'failed' ? '' : 'Final checks...';
+    finalizeStage.startedAt = status === 'failed' ? null : 1;
+
+    return {
+        id: 'session-1',
+        origin,
+        status,
+        startedAt: 1,
+        finishedAt: status === 'failed' ? 2 : null,
+        currentStageId: 'ffmpeg',
+        overallProgress: 0.57,
+        currentMessage: ffmpegStage.message,
+        error: status === 'failed' ? 'Connection reset' : null,
+        stages,
+        logs: [
+            {
+                id: 'log-1',
+                message: 'Downloading FFmpeg bundle...',
+                createdAt: 1,
+                stream: 'stdout',
+            },
+        ],
+    };
+}
+
+function createChangelogSnapshot(
+    status: DesktopUpdateChangelogSnapshot['status'] = 'ready'
+): DesktopUpdateChangelogSnapshot {
+    return {
+        fromVersion: '1.0.0',
+        toVersion: '1.0.1',
+        status,
+        source: 'bundled',
+        title: "What's Changed in 1.0.1",
+        markdown: [
+            '# Heading from markdown',
+            '',
+            'A **bold** change with [a link](https://example.com).',
+            '',
+            '[Speech recognition demo](https://youtu.be/oqyFCUAVFag)',
+            '',
+            '[Enable disappearance invalidation](https://gsm-setting.invalid/overlay-presence-invalidation/enable)',
+            '',
+            '[Keep disappearance invalidation disabled](https://gsm-setting.invalid/overlay-presence-invalidation/disable)',
+            '',
+            '[Enable after-session review](https://gsm-setting.invalid/review-after-session/enable)',
+            '',
+            '![Screenshot](1.0.1/shot.png)',
+            '',
+            '![Demo](1.0.1/demo.mp4)',
+            '',
+            '| Feature | Supported |',
+            '| --- | --- |',
+            '| Tables | Yes |',
+            '',
+            '<script>alert("x")</script>',
+        ].join('\n'),
+        assetBaseUrl: 'gsm-changelog://images/',
+        error: null,
+    };
+}
+
+describe('App install-session integration', () => {
+    let container: HTMLDivElement;
+    let root: Root;
+
+    beforeEach(() => {
+        (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+        listeners.clear();
+        invokeMock.mockReset();
+        sendMock.mockReset();
+        terminalWriteMock.mockReset();
+        terminalCreateMock.mockReset();
+
+        invokeMock.mockImplementation(async (channel: string) => {
+            if (channel === 'install-session.getActive') {
+                return createSnapshot('failed');
+            }
+            if (channel === 'changelog.getPendingDesktopUpdate') {
+                return null;
+            }
+            if (channel === 'settings.getSettings') {
+                return {};
+            }
+            if (
+                channel === 'state.set' ||
+                channel === 'logs.openFolder' ||
+                channel === 'install-session.retry' ||
+                channel === 'changelog.markDesktopUpdateSeen' ||
+                channel === 'open-external'
+            ) {
+                return null;
+            }
+            return {};
+        });
+
+        Object.defineProperty(window, 'ipcRenderer', {
+            configurable: true,
+            value: {
+                invoke: invokeMock,
+                send: sendMock,
+                on: (channel: string, callback: (...args: unknown[]) => void) => {
+                    const callbacks = listeners.get(channel) ?? [];
+                    callbacks.push(callback);
+                    listeners.set(channel, callbacks);
+                    return () => {
+                        listeners.set(
+                            channel,
+                            (listeners.get(channel) ?? []).filter((entry) => entry !== callback)
+                        );
+                    };
+                },
+            },
+        });
+
+        Object.defineProperty(window, 'clipboard', {
+            configurable: true,
+            value: {
+                writeText: vi.fn(),
+                readText: vi.fn(() => ''),
+            },
+        });
+
+        Object.defineProperty(window, 'gsmEnv', {
+            configurable: true,
+            value: {
+                platform: 'win32',
+            },
+        });
+
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+    });
+
+    afterEach(async () => {
+        await act(async () => {
+            root.unmount();
+        });
+        container.remove();
+        vi.unstubAllGlobals();
+        (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+    });
+
+    it('makes anonymization visible on the log export action', async () => {
+        const { default: App } = await import('./App.js');
+        await act(async () => {
+            root.render(<App />);
+        });
+        const exportButton = Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Export Anonymized Logs'
+        );
+        expect(exportButton).toBeDefined();
+        expect(exportButton?.dataset.tip).toContain('redacted');
+        expect(exportButton?.dataset.tip).toContain('Original logs are unchanged');
+        await act(async () => {
+            exportButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        });
+        expect(invokeMock).toHaveBeenCalledWith('logs.export');
+    });
+
+    it('defers terminal parsing until the Logs tab and window are visible', async () => {
+        const { default: App } = await import('./App.js');
+        await act(async () => { root.render(<App />); });
+        const emitOutput = (message: string) => {
+            for (const listener of listeners.get('terminal-output') ?? []) listener({}, { message });
+        };
+        await act(async () => { emitOutput('Dialogue while another tab is open'); });
+        expect(terminalWriteMock).not.toHaveBeenCalled();
+        const logsButton = Array.from(container.querySelectorAll('.tab-button')).find(
+            (button) => button.textContent === 'Logs'
+        );
+        expect(logsButton).toBeDefined();
+        await act(async () => { logsButton!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+        expect(terminalWriteMock.mock.calls.map(([data]) => data).join('')).toContain('Dialogue while another tab is open');
+        terminalWriteMock.mockClear();
+        try {
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+            await act(async () => {
+                document.dispatchEvent(new Event('visibilitychange'));
+                emitOutput('Dialogue while minimized');
+            });
+            expect(terminalWriteMock).not.toHaveBeenCalled();
+        } finally {
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+            await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+        }
+        expect(terminalWriteMock.mock.calls.map(([data]) => data).join('')).toContain('Dialogue while minimized');
+        terminalWriteMock.mockClear();
+        vi.useFakeTimers();
+        try {
+            await act(async () => { emitOutput('Visible output'); emitOutput('More visible output'); });
+            expect(terminalWriteMock).not.toHaveBeenCalled();
+            await act(async () => { vi.advanceTimersByTime(16); });
+            expect(terminalWriteMock).toHaveBeenCalledOnce();
+            const output = terminalWriteMock.mock.calls[0][0];
+            expect(output).toContain('Visible output');
+            expect(output).toContain('More visible output');
+        } finally { vi.useRealTimers(); }
+    });
+
+    it('renders only fifty recent setup log entries', async () => {
+        const { InstallSessionModal } = await import('./components/InstallSessionModal.js');
+        const snapshot = createSnapshot('running', 'repair');
+        snapshot.logs = Array.from({ length: 100 }, (_, i) => ({ id: `log-${i}`, message: `Setup entry ${i}`, createdAt: i }));
+        await act(async () => root.render(<InstallSessionModal snapshot={snapshot} onRetry={() => {}} onOpenLogs={() => {}} onQuit={() => {}} />));
+        await act(async () => container.querySelector<HTMLButtonElement>('.install-session-logs-header')!.click());
+        const entries = container.querySelectorAll('.install-session-log-entry');
+        expect(entries).toHaveLength(50);
+        expect(entries[0].textContent).toBe('Setup entry 50');
+        expect(entries[49].textContent).toBe('Setup entry 99');
+        expect(snapshot.logs).toHaveLength(100);
+    });
+
+    it('preserves the longer Logs history while the tab is hidden', async () => {
+        const { default: App } = await import('./App.js');
+        await act(async () => { root.render(<App />); });
+        expect(terminalCreateMock).toHaveBeenCalledWith(expect.objectContaining({ scrollback: 1000 }));
+        await act(async () => {
+            for (let i = 0; i < 1200; i++) {
+                for (const listener of listeners.get('terminal-output') ?? []) listener({}, { message: `History ${i}` });
+            }
+        });
+        expect(terminalWriteMock).not.toHaveBeenCalled();
+        const logsButton = Array.from(container.querySelectorAll('.tab-button')).find(button => button.textContent === 'Logs')!;
+        await act(async () => { logsButton.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+        const data = terminalWriteMock.mock.calls.map(([value]) => value).join('');
+        expect(data.match(/History \d+/g)).toHaveLength(1000);
+        expect(data).toContain('History 200\r\n');
+        expect(data).toContain('History 1199\r\n');
+        expect(data).not.toContain('History 199\r\n');
+    });
+
+    it('loads the stats tab from the configured GSM single port', async () => {
+        const fetchMock = vi.fn(async () => ({ ok: true }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        invokeMock.mockImplementation(async (channel: string) => {
+            if (channel === 'install-session.getActive') {
+                return null;
+            }
+            if (channel === 'changelog.getPendingDesktopUpdate') {
+                return null;
+            }
+            if (channel === 'settings.getSettings') {
+                return {
+                    hasCompletedSetup: true,
+                    statsEndpoint: 'overview',
+                    singlePort: 6123,
+                };
+            }
+            if (channel === 'state.set') {
+                return null;
+            }
+            return {};
+        });
+
+        const { default: App } = await import('./App.js');
+
+        await act(async () => {
+            root.render(<App />);
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        const statsButton = Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Stats'
+        );
+        expect(statsButton).toBeDefined();
+
+        await act(async () => {
+            statsButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        expect(fetchMock).toHaveBeenCalledWith(
+            'http://localhost:6123/overview',
+            expect.objectContaining({ signal: expect.any(AbortSignal) })
+        );
+        expect(container.querySelector('iframe[title="stats"]')?.getAttribute('src')).toBe(
+            'http://localhost:6123/overview'
+        );
+    });
+
+    it('reloads an already-mounted stats iframe when GSM finishes initializing', async () => {
+        vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true })));
+
+        invokeMock.mockImplementation(async (channel: string) => {
+            if (channel === 'install-session.getActive') {
+                return null;
+            }
+            if (channel === 'changelog.getPendingDesktopUpdate') {
+                return null;
+            }
+            if (channel === 'settings.getSettings') {
+                return {
+                    hasCompletedSetup: true,
+                    statsEndpoint: 'overview',
+                    singlePort: 7275,
+                };
+            }
+            if (channel === 'state.set') {
+                return null;
+            }
+            return {};
+        });
+
+        const { default: App } = await import('./App.js');
+
+        await act(async () => {
+            root.render(<App />);
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        const statsButton = Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Stats'
+        );
+
+        await act(async () => {
+            statsButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        const initialIframe = container.querySelector<HTMLIFrameElement>('iframe[title="stats"]');
+        expect(initialIframe).not.toBeNull();
+
+        await act(async () => {
+            initialIframe?.dispatchEvent(new Event('load'));
+        });
+        expect(container.querySelector('.stats-loading')).toBeNull();
+
+        await act(async () => {
+            for (const callback of listeners.get('gsm-initialized') ?? []) {
+                callback({}, {});
+            }
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        const reloadedIframe = container.querySelector<HTMLIFrameElement>('iframe[title="stats"]');
+        expect(reloadedIframe).not.toBe(initialIframe);
+
+        await act(async () => {
+            reloadedIframe?.dispatchEvent(new Event('load'));
+        });
+        expect(container.querySelector('.stats-loading')).toBeNull();
+    });
+
+    it('hides the Texthook / Agent tab on platforms without hooking (macOS)', async () => {
+        Object.defineProperty(window, 'gsmEnv', {
+            configurable: true,
+            value: {
+                platform: 'darwin',
+            },
+        });
+        invokeMock.mockImplementation(async (channel: string) => {
+            if (channel === 'install-session.getActive') {
+                return null;
+            }
+            if (channel === 'changelog.getPendingDesktopUpdate') {
+                return null;
+            }
+            if (channel === 'settings.getSettings') {
+                return { hasCompletedSetup: true };
+            }
+            if (channel === 'state.set') {
+                return null;
+            }
+            return {};
+        });
+
+        const { default: App } = await import('./App.js');
+
+        await act(async () => {
+            root.render(<App />);
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        expect(
+            Array.from(container.querySelectorAll('.tab-button')).map((button) => button.textContent)
+        ).not.toContain('Texthook / Agent');
+
+        await act(async () => {
+            for (const callback of listeners.get('app.navigateToTab') ?? []) {
+                callback({}, 'texthook');
+            }
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        expect(container.textContent).toContain('Home Tab');
+        expect(container.textContent).not.toContain('Texthook / Agent');
+    });
+
+    it('keeps Windows Speech hidden by default', async () => {
+        invokeMock.mockImplementation(async (channel: string) => {
+            if (channel === 'install-session.getActive') {
+                return null;
+            }
+            if (channel === 'changelog.getPendingDesktopUpdate') {
+                return null;
+            }
+            if (channel === 'settings.getSettings') {
+                return { hasCompletedSetup: true };
+            }
+            if (channel === 'state.set') {
+                return null;
+            }
+            return {};
+        });
+
+        const { default: App } = await import('./App.js');
+
+        await act(async () => {
+            root.render(<App />);
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        expect(
+            Array.from(container.querySelectorAll('.tab-button')).map((button) => button.textContent)
+        ).not.toContain('Windows Speech');
+    });
+
+    it('shows Windows Speech when selected in visible tabs', async () => {
+        invokeMock.mockImplementation(async (channel: string) => {
+            if (channel === 'install-session.getActive') {
+                return null;
+            }
+            if (channel === 'changelog.getPendingDesktopUpdate') {
+                return null;
+            }
+            if (channel === 'settings.getSettings') {
+                return { hasCompletedSetup: true, visibleTabs: ['speech'] };
+            }
+            if (channel === 'state.set') {
+                return null;
+            }
+            return {};
+        });
+
+        const { default: App } = await import('./App.js');
+
+        await act(async () => {
+            root.render(<App />);
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        const speechButton = Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Windows Speech'
+        );
+        expect(speechButton).toBeDefined();
+
+        await act(async () => {
+            speechButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            await Promise.resolve();
+        });
+
+        expect(container.textContent).toContain('Speech Recognition Tab');
+    });
+
+    it('shows the blocking install modal automatically for an active failed session', async () => {
+        const { default: App } = await import('./App.js');
+
+        await act(async () => {
+            root.render(<App />);
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        expect(invokeMock).toHaveBeenCalledWith('install-session.getActive');
+        expect(container.querySelector('.install-session-overlay')).not.toBeNull();
+        expect(container.textContent).toContain('Installing GSM');
+        expect(container.textContent).toContain('57%');
+        expect(container.textContent).toContain('2.0 KB / 4.0 KB');
+        expect(container.textContent).toContain('Retry');
+        expect(container.textContent).toContain('Open Logs');
+        expect(container.textContent).toContain('Quit');
+
+        const retryButton = Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Retry'
+        );
+        const openLogsButton = Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Open Logs'
+        );
+        const quitButton = Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Quit'
+        );
+
+        expect(retryButton).toBeDefined();
+        expect(openLogsButton).toBeDefined();
+        expect(quitButton).toBeDefined();
+
+        retryButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        openLogsButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        quitButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+        expect(invokeMock).toHaveBeenCalledWith('install-session.retry');
+        expect(invokeMock).toHaveBeenCalledWith('logs.openFolder');
+        expect(sendMock).toHaveBeenCalledWith('app-close');
+    });
+
+    it('does not show the install modal after setup has already completed', async () => {
+        invokeMock.mockImplementation(async (channel: string) => {
+            if (channel === 'install-session.getActive') {
+                return createSnapshot('failed', 'startup');
+            }
+            if (channel === 'changelog.getPendingDesktopUpdate') {
+                return null;
+            }
+            if (channel === 'settings.getSettings') {
+                return { hasCompletedSetup: true };
+            }
+            if (
+                channel === 'state.set' ||
+                channel === 'logs.openFolder' ||
+                channel === 'install-session.retry' ||
+                channel === 'changelog.markDesktopUpdateSeen' ||
+                channel === 'open-external'
+            ) {
+                return null;
+            }
+            return {};
+        });
+
+        const { default: App } = await import('./App.js');
+
+        await act(async () => {
+            root.render(<App />);
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        expect(container.querySelector('.install-session-overlay')).toBeNull();
+    });
+
+    it('does not show the install modal for backend update sessions', async () => {
+        invokeMock.mockImplementation(async (channel: string) => {
+            if (channel === 'install-session.getActive') {
+                return createSnapshot('running', 'backend_update');
+            }
+            if (channel === 'changelog.getPendingDesktopUpdate') {
+                return null;
+            }
+            if (channel === 'settings.getSettings') {
+                return { hasCompletedSetup: false };
+            }
+            if (
+                channel === 'state.set' ||
+                channel === 'logs.openFolder' ||
+                channel === 'install-session.retry' ||
+                channel === 'changelog.markDesktopUpdateSeen' ||
+                channel === 'open-external'
+            ) {
+                return null;
+            }
+            return {};
+        });
+
+        const { default: App } = await import('./App.js');
+
+        await act(async () => {
+            root.render(<App />);
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        expect(container.querySelector('.install-session-overlay')).toBeNull();
+    });
+
+    it('shows the whats changed dialog for a pending desktop update changelog', async () => {
+        invokeMock.mockImplementation(async (channel: string) => {
+            if (channel === 'install-session.getActive') {
+                return createSnapshot('running', 'backend_update');
+            }
+            if (channel === 'changelog.getPendingDesktopUpdate') {
+                return createChangelogSnapshot();
+            }
+            if (channel === 'settings.getSettings') {
+                return { hasCompletedSetup: true };
+            }
+            if (
+                channel === 'state.set' ||
+                channel === 'logs.openFolder' ||
+                channel === 'install-session.retry' ||
+                channel === 'changelog.markDesktopUpdateSeen' ||
+                channel === 'open-external'
+            ) {
+                return { success: true };
+            }
+            return {};
+        });
+
+        const { default: App } = await import('./App.js');
+
+        await act(async () => {
+            root.render(<App />);
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        expect(container.querySelector('.install-session-overlay')).toBeNull();
+        expect(container.querySelector('.whats-changed-overlay')).not.toBeNull();
+        expect(container.textContent).toContain("What's Changed in 1.0.1");
+        expect(container.textContent).toContain('A bold change with');
+        expect(container.querySelector('table')).not.toBeNull();
+        expect(container.querySelector('script')).toBeNull();
+        expect(container.querySelector('img')?.getAttribute('src')).toBe(
+            'gsm-changelog://images/1.0.1/shot.png'
+        );
+        expect(container.querySelector('video')?.getAttribute('src')).toBe(
+            'gsm-changelog://images/1.0.1/demo.mp4'
+        );
+        expect(container.querySelectorAll('iframe')).toHaveLength(1);
+        expect(container.querySelector('iframe')?.getAttribute('src')).toBe(
+            'https://www.youtube-nocookie.com/embed/oqyFCUAVFag?origin=https%3A%2F%2Fgithub.com&widget_referrer=https%3A%2F%2Fgithub.com%2Fbpwhelan%2FGameSentenceMiner%2F'
+        );
+        const markdownLink = container.querySelector('.whats-changed-body a');
+        expect(markdownLink?.getAttribute('href')).toBe('https://example.com');
+        markdownLink?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        expect(invokeMock).toHaveBeenCalledWith('open-external', 'https://example.com');
+
+        expect(
+            container.querySelector('[data-changelog-setting="overlay-presence-invalidation"]')
+        ).not.toBeNull();
+
+        const continueButton = Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Syncing backend...'
+        );
+        expect(continueButton).toBeDefined();
+        expect(continueButton?.hasAttribute('disabled')).toBe(true);
+    });
+
+    it('enables continue after the backend update session completes', async () => {
+        invokeMock.mockImplementation(async (channel: string) => {
+            if (channel === 'install-session.getActive') {
+                return createSnapshot('running', 'backend_update');
+            }
+            if (channel === 'changelog.getPendingDesktopUpdate') {
+                return createChangelogSnapshot();
+            }
+            if (channel === 'changelog.markDesktopUpdateSeen') {
+                return { success: true };
+            }
+            if (channel === 'changelog.applySettingChoice') {
+                return { success: true };
+            }
+            if (channel === 'settings.getSettings') {
+                return { hasCompletedSetup: true };
+            }
+            if (
+                channel === 'state.set' ||
+                channel === 'logs.openFolder' ||
+                channel === 'install-session.retry' ||
+                channel === 'open-external'
+            ) {
+                return null;
+            }
+            return {};
+        });
+
+        const { default: App } = await import('./App.js');
+
+        await act(async () => {
+            root.render(<App />);
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        const completed = createSnapshot('running', 'backend_update');
+        completed.status = 'completed';
+        completed.overallProgress = 1;
+        completed.currentMessage = 'Backend update complete.';
+        completed.finishedAt = 2;
+
+        await act(async () => {
+            for (const callback of listeners.get('install-session.finished') ?? []) {
+                callback({}, completed);
+            }
+            await Promise.resolve();
+        });
+
+        const continueButton = Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Continue'
+        );
+        expect(continueButton).toBeDefined();
+        expect(continueButton?.hasAttribute('disabled')).toBe(false);
+
+        const enableSettingButton = Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Enable disappearance invalidation'
+        );
+        expect(enableSettingButton).toBeDefined();
+        expect(enableSettingButton?.hasAttribute('disabled')).toBe(false);
+
+        await act(async () => {
+            enableSettingButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            await Promise.resolve();
+        });
+
+        expect(invokeMock).toHaveBeenCalledWith(
+            'changelog.applySettingChoice',
+            'overlay-presence-invalidation:enable'
+        );
+        expect(container.textContent).toContain('Enabled for this profile.');
+
+        const enableReviewButton = Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Enable after-session review'
+        );
+        expect(enableReviewButton).toBeDefined();
+        expect(enableReviewButton?.hasAttribute('disabled')).toBe(false);
+
+        await act(async () => {
+            enableReviewButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            await Promise.resolve();
+        });
+
+        expect(invokeMock).toHaveBeenCalledWith(
+            'changelog.applySettingChoice',
+            'review-after-session:enable'
+        );
+        expect(container.querySelector('[data-changelog-setting="review-after-session"]')?.tagName).toBe('SPAN');
+
+        await act(async () => {
+            continueButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            await Promise.resolve();
+        });
+
+        expect(invokeMock).toHaveBeenCalledWith('changelog.markDesktopUpdateSeen', '1.0.1');
+        expect(container.querySelector('.whats-changed-overlay')).toBeNull();
+    });
+
+    it('restores a completed backend update when the window loads after the finish event', async () => {
+        const completed = { ...createSnapshot('running', 'backend_update'), status: 'completed', overallProgress: 1 };
+        let resolveChangelog!: (value: DesktopUpdateChangelogSnapshot) => void;
+        const pendingChangelog = new Promise<DesktopUpdateChangelogSnapshot>((resolve) => {
+            resolveChangelog = resolve;
+        });
+        invokeMock.mockImplementation(async (channel: string) => {
+            if (channel === 'install-session.getActive') return completed;
+            if (channel === 'changelog.getPendingDesktopUpdate') return pendingChangelog;
+            if (channel === 'settings.getSettings') return { hasCompletedSetup: true };
+            return { success: true };
+        });
+
+        const { default: App } = await import('./App.js');
+        await act(async () => { root.render(<App />); });
+        await act(async () => { resolveChangelog(createChangelogSnapshot()); });
+
+        const continueButton = container.querySelector<HTMLButtonElement>('.whats-changed-continue');
+        expect(continueButton?.textContent).toBe('Continue');
+        expect(continueButton?.disabled).toBe(false);
+        // Loading newer notes must not reset a restored completion to "pending".
+        await act(async () => {
+            for (const callback of listeners.get('changelog.snapshot') ?? []) {
+                callback({}, { ...createChangelogSnapshot(), source: 'remote' });
+            }
+        });
+        expect(continueButton?.disabled).toBe(false);
+        await act(async () => { continueButton?.click(); });
+        expect(invokeMock).toHaveBeenCalledWith('changelog.markDesktopUpdateSeen', '1.0.1');
+        expect(container.querySelector('.whats-changed-overlay')).toBeNull();
+    });
+
+    it('does not let a delayed initial install snapshot overwrite a live completion', async () => {
+        let resolveInitial!: (value: InstallSessionSnapshot) => void;
+        const pendingInitial = new Promise<InstallSessionSnapshot>((resolve) => { resolveInitial = resolve; });
+        invokeMock.mockImplementation(async (channel: string) => {
+            if (channel === 'install-session.getActive') return pendingInitial;
+            if (channel === 'changelog.getPendingDesktopUpdate') return createChangelogSnapshot();
+            if (channel === 'settings.getSettings') return { hasCompletedSetup: true };
+            return { success: true };
+        });
+
+        const { default: App } = await import('./App.js');
+        await act(async () => { root.render(<App />); });
+        await act(async () => {
+            for (const callback of listeners.get('install-session.finished') ?? []) {
+                callback({}, { ...createSnapshot('running', 'backend_update'), status: 'completed' });
+            }
+        });
+        await act(async () => { resolveInitial(createSnapshot('running', 'backend_update')); });
+
+        const continueButton = container.querySelector<HTMLButtonElement>('.whats-changed-continue');
+        expect(continueButton?.textContent).toBe('Continue');
+        expect(continueButton?.disabled).toBe(false);
+    });
+
+    it('restores retry and logs after a failed backend update while the window was closed', async () => {
+        invokeMock.mockImplementation(async (channel: string) => {
+            if (channel === 'install-session.getActive') return createSnapshot('failed', 'backend_update');
+            if (channel === 'changelog.getPendingDesktopUpdate') return createChangelogSnapshot();
+            if (channel === 'settings.getSettings') return { hasCompletedSetup: true };
+            return { success: true };
+        });
+
+        const { default: App } = await import('./App.js');
+        await act(async () => { root.render(<App />); });
+        expect(container.querySelector('.whats-changed-continue')).toBeNull();
+        await act(async () => {
+            container.querySelector<HTMLButtonElement>('.install-btn-retry')?.click();
+            container.querySelector<HTMLButtonElement>('.install-btn-logs')?.click();
+        });
+        expect(invokeMock).toHaveBeenCalledWith('install-session.retry');
+        expect(invokeMock).toHaveBeenCalledWith('logs.openFolder');
+    });
+
+    it('shows a manual whats changed dialog without marking the version seen', async () => {
+        invokeMock.mockImplementation(async (channel: string) => {
+            if (channel === 'install-session.getActive') {
+                return null;
+            }
+            if (channel === 'changelog.getPendingDesktopUpdate') {
+                return null;
+            }
+            if (channel === 'settings.getSettings') {
+                return { hasCompletedSetup: true };
+            }
+            if (
+                channel === 'state.set' ||
+                channel === 'logs.openFolder' ||
+                channel === 'install-session.retry' ||
+                channel === 'changelog.markDesktopUpdateSeen' ||
+                channel === 'changelog.clearManualDisplay' ||
+                channel === 'open-external'
+            ) {
+                return { success: true };
+            }
+            return {};
+        });
+
+        const { default: App } = await import('./App.js');
+
+        await act(async () => {
+            root.render(<App />);
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        const manualSnapshot = createChangelogSnapshot();
+        manualSnapshot.fromVersion = manualSnapshot.toVersion;
+
+        await act(async () => {
+            for (const callback of listeners.get('changelog.manualSnapshot') ?? []) {
+                callback({}, manualSnapshot);
+            }
+            await Promise.resolve();
+        });
+
+        expect(container.querySelector('.whats-changed-overlay')).not.toBeNull();
+        expect(container.querySelector('.whats-changed-progress')).toBeNull();
+        expect(container.textContent).toContain("What's Changed in 1.0.1");
+        expect(container.textContent).toContain('1.0.1');
+        expect(container.textContent).not.toContain('1.0.1 → 1.0.1');
+
+        const closeButton = Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Close'
+        );
+        expect(closeButton).toBeDefined();
+        expect(closeButton?.hasAttribute('disabled')).toBe(false);
+        expect(closeButton?.classList.contains('secondary')).toBe(true);
+
+        await act(async () => {
+            closeButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            await Promise.resolve();
+        });
+
+        expect(invokeMock).not.toHaveBeenCalledWith('changelog.markDesktopUpdateSeen', '1.0.1');
+        expect(invokeMock).toHaveBeenCalledWith('changelog.clearManualDisplay');
+        expect(container.querySelector('.whats-changed-overlay')).toBeNull();
+    });
+
+    it('keeps failed desktop update changelog sessions actionable', async () => {
+        invokeMock.mockImplementation(async (channel: string) => {
+            if (channel === 'install-session.getActive') {
+                return createSnapshot('running', 'backend_update');
+            }
+            if (channel === 'changelog.getPendingDesktopUpdate') {
+                return createChangelogSnapshot();
+            }
+            if (channel === 'settings.getSettings') {
+                return { hasCompletedSetup: true };
+            }
+            if (
+                channel === 'state.set' ||
+                channel === 'logs.openFolder' ||
+                channel === 'install-session.retry' ||
+                channel === 'changelog.markDesktopUpdateSeen' ||
+                channel === 'open-external'
+            ) {
+                return { success: true };
+            }
+            return {};
+        });
+
+        const { default: App } = await import('./App.js');
+
+        await act(async () => {
+            root.render(<App />);
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        const failed = createSnapshot('failed', 'backend_update');
+        await act(async () => {
+            for (const callback of listeners.get('install-session.finished') ?? []) {
+                callback({}, failed);
+            }
+            await Promise.resolve();
+        });
+
+        const retryButton = Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Retry'
+        );
+        const openLogsButton = Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Open Logs'
+        );
+        const quitButton = Array.from(container.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Quit'
+        );
+
+        expect(container.textContent).toContain('Backend sync failed.');
+        expect(retryButton).toBeDefined();
+        expect(openLogsButton).toBeDefined();
+        expect(quitButton).toBeDefined();
+
+        retryButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        openLogsButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        quitButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+        expect(invokeMock).toHaveBeenCalledWith('install-session.retry');
+        expect(invokeMock).toHaveBeenCalledWith('logs.openFolder');
+        expect(sendMock).toHaveBeenCalledWith('app-close');
+        expect(invokeMock).not.toHaveBeenCalledWith('changelog.markDesktopUpdateSeen', '1.0.1');
+    });
+});

@@ -7,16 +7,64 @@ export function dummyFn() {}
 export function reduceToEmptyString() {
 	return pipe(
 		map((): '' => ''),
-		filter((_, index) => !index)
+		filter((_, index) => !index),
 	);
+}
+
+// Only autoscroll if the reader was already at the newest line. Captured per scope.
+let stickToBottomMain = true;
+let stickToBottomPip = true;
+
+export function setAutoScrollStick(isPip: boolean, value: boolean) {
+	if (isPip) {
+		stickToBottomPip = value;
+	} else {
+		stickToBottomMain = value;
+	}
+}
+
+export function getAutoScrollStick(isPip: boolean) {
+	return isPip ? stickToBottomPip : stickToBottomMain;
+}
+
+export function shouldAutoScroll(alwaysScrollToNewest: boolean, wasAtNewest: boolean) {
+	return alwaysScrollToNewest || wasAtNewest;
+}
+
+export function getErrorMessage(error: unknown) {
+	return error instanceof Error ? error.message : String(error);
+}
+
+// Within `threshold` px of the newest line, across all four layout modes.
+export function isScrolledToEnd(
+	window: Window,
+	scrollElement: HTMLElement | null,
+	reverseLineOrder: boolean,
+	displayVertical: boolean,
+	threshold = 150,
+): boolean {
+	if (!scrollElement) {
+		return true;
+	}
+
+	if (displayVertical) {
+		const maxAbs = scrollElement.scrollWidth - scrollElement.clientWidth;
+
+		return maxAbs - Math.abs(scrollElement.scrollLeft) <= threshold;
+	}
+
+	const maxY = scrollElement.scrollHeight - window.innerHeight;
+	const distanceFromEnd = reverseLineOrder ? window.scrollY : maxY - window.scrollY;
+
+	return distanceFromEnd <= threshold;
 }
 
 export function updateScroll(
 	window: Window,
-	scrollElement: HTMLElement,
+	scrollElement: HTMLElement | null,
 	reverseLineOrder: boolean,
 	displayVertical: boolean,
-	behavior: ScrollBehavior = 'auto'
+	behavior: ScrollBehavior = 'auto',
 ) {
 	if (!scrollElement) {
 		return;
@@ -83,27 +131,32 @@ export function applyReplacements(originalText: string, replacements: Replacemen
 
 		adjustedText = adjustedText.replace(
 			new RegExp(replacement.pattern, replacement.flags.join('')),
-			replacement.replaces.replace(/\\t/gm, '\t').replace(/\\n/gm, '\n')
+			replacement.replaces.replace(/\\t/gm, '\t').replace(/\\n/gm, '\n'),
 		);
 	}
 
 	return adjustedText;
 }
 
-export function applyCustomCSS(document: Document, customCSS: string) {
-	const textNode = document.createTextNode(customCSS || '');
+export function applyCustomCSS(document: Document, customCSS: string, remoteCSS = '') {
+	// Created in this order so local Custom CSS can override the shared sheet per device
+	const remoteStyleElement = getStyleElement(document, 'user-css-url');
+	const styleElement = getStyleElement(document, 'user-css');
 
-	let styleElement = document.getElementById('user-css');
+	remoteStyleElement.textContent = remoteCSS;
+	styleElement.textContent = customCSS || '';
+}
 
-	if (styleElement) {
-		styleElement.replaceChild(textNode, styleElement.firstChild);
-	} else {
+function getStyleElement(document: Document, id: string) {
+	let styleElement = document.getElementById(id);
+
+	if (!styleElement) {
 		styleElement = document.createElement('style');
-		styleElement.id = 'user-css';
-
-		styleElement.appendChild(textNode);
+		styleElement.id = id;
 		document.head.append(styleElement);
 	}
+
+	return styleElement;
 }
 
 export function applyAfkBlur(document: Document, isAfk: boolean) {
@@ -111,7 +164,7 @@ export function applyAfkBlur(document: Document, isAfk: boolean) {
 		document.body.style.filter = 'blur(8px)';
 		document.body.style.pointerEvents = 'none';
 	} else {
-		document.body.style.filter = null;
+		document.body.style.filter = '';
 		document.body.style.pointerEvents = 'auto';
 	}
 }

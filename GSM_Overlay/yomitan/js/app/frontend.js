@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2023-2025  Yomitan Authors
+ * Copyright (C) 2023-2026  Yomitan Authors
  * Copyright (C) 2016-2022  Yomichan Authors
  *
  * This program is free software: you can redistribute it and/or modify
@@ -27,6 +27,14 @@ import {TextSourceElement} from '../dom/text-source-element.js';
 import {TextSourceGenerator} from '../dom/text-source-generator.js';
 import {TextSourceRange} from '../dom/text-source-range.js';
 import {TextScanner} from '../language/text-scanner.js';
+import {GsmYomitanApiBridge} from './gsm-yomitan-api-bridge.js';
+
+const GSM_GAMEPAD_NAVIGATION_EVENT_TYPE = 'gsm-gamepad-navigation-active';
+const GSM_YOMITAN_CONTROL_EVENT_TYPE = 'gsm-yomitan-control';
+const GSM_YOMITAN_CONTROL_ACTION_HIDE_POPUP = 'hide-popup';
+const GSM_YOMITAN_CONTROL_ACTION_LOOKUP_POINT = 'lookup-point';
+const GSM_YOMITAN_LOOKUP_TARGET_ATTRIBUTE = 'data-gsm-yomitan-lookup-target';
+const GSM_YOMITAN_SCAN_DISABLE_SELECTOR = '[data-gsm-yomitan-scan-disable],[data-gsm-yomitan-scan-disable] *';
 
 /**
  * This is the main class responsible for scanning and handling webpage content.
@@ -48,6 +56,7 @@ export class Frontend {
         allowRootFramePopupProxy,
         childrenSupported = true,
         hotkeyHandler,
+        browser,
     }) {
         /** @type {import('../application.js').Application} */
         this._application = application;
@@ -95,6 +104,7 @@ export class Frontend {
             searchTerms: true,
             searchKanji: true,
             textSourceGenerator: this._textSourceGenerator,
+            browser: browser,
         });
         /** @type {boolean} */
         this._textScannerHasBeenEnabled = false;
@@ -106,10 +116,24 @@ export class Frontend {
         this._updatePopupToken = null;
         /** @type {?import('core').Timeout} */
         this._clearSelectionTimer = null;
+        /** @type {number} */
+        this._clearSelectionDelayToken = 0;
         /** @type {boolean} */
         this._isPointerOverPopup = false;
+        /** @type {?{x: number, y: number, overText: boolean, overPopup: boolean}} */
+        this._gsmOverlayHoverState = null;
+        /** @type {boolean} */
+        this._gsmGamepadNavigationActive = false;
         /** @type {?import('settings').OptionsContext} */
         this._optionsContextOverride = null;
+        /** @type {(event: MessageEvent) => void} */
+        this._onGsmPostMessageBind = this._onGsmPostMessage.bind(this);
+        /** @type {(event: Event) => void} */
+        this._onGsmGamepadNavigationEventBind = this._onGsmGamepadNavigationEvent.bind(this);
+        /** @type {GsmYomitanApiBridge} */
+        this._gsmYomitanApiBridge = new GsmYomitanApiBridge(this._application.api);
+        /** @type {number} */
+        this._gsmLookupSequence = 0;
 
         /* eslint-disable @stylistic/no-multi-spaces */
         /** @type {import('application').ApiMap} */
@@ -181,6 +205,11 @@ export class Frontend {
         this._application.on('zoomChanged', this._onZoomChanged.bind(this));
         this._application.on('closePopups', this._onClosePopups.bind(this));
         chrome.runtime.onMessage.addListener(this._onRuntimeMessage.bind(this));
+        this._gsmYomitanApiBridge.prepare();
+        window.addEventListener('message', this._onGsmPostMessageBind, false);
+        window.addEventListener(GSM_GAMEPAD_NAVIGATION_EVENT_TYPE, this._onGsmGamepadNavigationEventBind, false);
+        window.addEventListener('gsm-overlay-hover', this._onGsmOverlayHover.bind(this), false);
+        window.dispatchEvent(new Event('gsm-overlay-hover-request'));
 
         this._textScanner.on('clear', this._onTextScannerClear.bind(this));
         this._textScanner.on('searchSuccess', this._onSearchSuccess.bind(this));
@@ -254,6 +283,134 @@ export class Frontend {
     /** @type {import('application').ApiHandler<'frontendRequestReadyBroadcast'>} */
     _onMessageRequestFrontendReadyBroadcast({frameId}) {
         this._signalFrontendReady(frameId);
+    }
+
+    /**
+     * @param {MessageEvent} event
+     */
+    _onGsmPostMessage(event) {
+        const data = event?.data;
+        if (typeof data !== 'object' || data === null) { return; }
+
+        if (data.type === GSM_GAMEPAD_NAVIGATION_EVENT_TYPE) {
+            if (typeof data.active === 'boolean') {
+                this._gsmGamepadNavigationActive = data.active;
+            }
+            if (data.active === false) {
+                this._clearSelection(false);
+            }
+            return;
+        }
+
+        if (data.type !== GSM_YOMITAN_CONTROL_EVENT_TYPE) { return; }
+        if (data.action === GSM_YOMITAN_CONTROL_ACTION_HIDE_POPUP) {
+            this._clearSelection(false);
+            return;
+        }
+        if (data.action === GSM_YOMITAN_CONTROL_ACTION_LOOKUP_POINT) {
+            void this._triggerGsmLookup(data.targetId, data.x, data.y);
+        }
+    }
+
+    /**
+     * @param {Event} event
+     */
+    _onGsmGamepadNavigationEvent(event) {
+        const detail = /** @type {{active?: boolean}|undefined} */ (event instanceof CustomEvent ? event.detail : void 0);
+        if (typeof detail?.active === 'boolean') {
+            this._gsmGamepadNavigationActive = detail.active;
+        }
+        if (detail?.active === false) {
+            this._clearSelection(false);
+        }
+    }
+
+    /**
+     * @param {unknown} targetId
+     * @param {unknown} fallbackX
+     * @param {unknown} fallbackY
+     * @returns {Promise<void>}
+     */
+    async _triggerGsmLookup(targetId, fallbackX, fallbackY) {
+        const gsmLookupId = ++this._gsmLookupSequence;
+        const inputDetail = {gsmLookupId};
+        this._stopClearSelectionDelayed();
+        const textSource = this._createGsmLookupTextSource(targetId);
+        if (textSource !== null) {
+            await this._textScanner.searchAtTextSource(textSource, inputDetail);
+            return;
+        }
+
+        if (
+            typeof fallbackX !== 'number' || !Number.isFinite(fallbackX) ||
+            typeof fallbackY !== 'number' || !Number.isFinite(fallbackY)
+        ) {
+            return;
+        }
+        await this._textScanner.searchAtPoint(fallbackX, fallbackY, inputDetail);
+    }
+
+    /**
+     * @param {unknown} inputInfoDetail
+     * @returns {boolean}
+     */
+    _isCurrentGsmLookup(inputInfoDetail) {
+        if (typeof inputInfoDetail !== 'object' || inputInfoDetail === null) { return true; }
+        if (!Object.prototype.hasOwnProperty.call(inputInfoDetail, 'gsmLookupId')) { return true; }
+        return inputInfoDetail.gsmLookupId === this._gsmLookupSequence;
+    }
+
+    /**
+     * @returns {boolean}
+     */
+    _isGsmGamepadNavigationActive() {
+        if (this._gsmGamepadNavigationActive === true) { return true; }
+        if (typeof window !== 'undefined' && window.gsmGamepadNavigationActive === true) { return true; }
+        if (typeof document !== 'undefined') {
+            return document.documentElement?.dataset?.gsmGamepadNavigationActive === 'true';
+        }
+        return false;
+    }
+
+    /**
+     * @param {unknown} targetId
+     * @returns {?TextSourceRange}
+     */
+    _createGsmLookupTextSource(targetId) {
+        if (typeof targetId !== 'string' || targetId.length === 0) { return null; }
+
+        let targetElement = null;
+        for (const element of document.querySelectorAll(`[${GSM_YOMITAN_LOOKUP_TARGET_ATTRIBUTE}]`)) {
+            if (element.getAttribute(GSM_YOMITAN_LOOKUP_TARGET_ATTRIBUTE) === targetId) {
+                targetElement = element;
+                break;
+            }
+        }
+        if (targetElement === null) { return null; }
+
+        targetElement.removeAttribute(GSM_YOMITAN_LOOKUP_TARGET_ATTRIBUTE);
+        const textNode = this._findFirstGsmLookupTextNode(targetElement);
+        if (textNode === null) { return null; }
+
+        const range = document.createRange();
+        range.setStart(textNode, 0);
+        range.collapse(true);
+        return TextSourceRange.create(range);
+    }
+
+    /**
+     * @param {Node} node
+     * @returns {?Text}
+     */
+    _findFirstGsmLookupTextNode(node) {
+        if (node.nodeType === Node.TEXT_NODE && typeof node.nodeValue === 'string' && node.nodeValue.length > 0) {
+            return /** @type {Text} */ (node);
+        }
+        for (const child of node.childNodes) {
+            const textNode = this._findFirstGsmLookupTextNode(child);
+            if (textNode !== null) { return textNode; }
+        }
+        return null;
     }
 
     // Action handlers
@@ -389,6 +546,17 @@ export class Frontend {
      * @param {import('text-scanner').EventArgument<'searchSuccess'>} details
      */
     _onSearchSuccess({type, dictionaryEntries, sentence, inputInfo: {eventType, detail: inputInfoDetail}, textSource, optionsContext, detail, pageTheme}) {
+        if (!this._isCurrentGsmLookup(inputInfoDetail)) { return; }
+        const hover = this._gsmOverlayHoverState;
+        if (
+            eventType === 'mouseMove' && hover && !hover.overText && !hover.overPopup &&
+            this._options?.scanning.autoHideResults && !this._isGsmGamepadNavigationActive()
+        ) {
+            // An asynchronous lookup may finish after the mouse has left its
+            // text. Do not let that result cancel the pending hide or reopen it.
+            void this._clearSelectionDelayed(this._options.scanning.hideDelay, false, false);
+            return;
+        }
         this._stopClearSelectionDelayed();
         let focus = (eventType === 'mouseMove');
         if (typeof inputInfoDetail === 'object' && inputInfoDetail !== null) {
@@ -399,7 +567,8 @@ export class Frontend {
     }
 
     /** */
-    _onSearchEmpty() {
+    _onSearchEmpty({inputInfo: {detail: inputInfoDetail}}) {
+        if (!this._isCurrentGsmLookup(inputInfoDetail)) { return; }
         const scanningOptions = /** @type {import('settings').ProfileOptions} */ (this._options).scanning;
         if (scanningOptions.autoHideResults) {
             void this._clearSelectionDelayed(scanningOptions.hideDelay, false, false);
@@ -409,7 +578,8 @@ export class Frontend {
     /**
      * @param {import('text-scanner').EventArgument<'searchError'>} details
      */
-    _onSearchError({error, textSource, inputInfo: {passive}}) {
+    _onSearchError({error, textSource, inputInfo: {passive, detail: inputInfoDetail}}) {
+        if (!this._isCurrentGsmLookup(inputInfoDetail)) { return; }
         if (this._application.webExtension.unloaded) {
             if (textSource !== null && !passive) {
                 this._showExtensionUnloaded(textSource);
@@ -431,6 +601,7 @@ export class Frontend {
      */
     _onPopupFramePointerOut() {
         this._isPointerOverPopup = false;
+        if (this._isGsmGamepadNavigationActive()) { return; }
         if (!this._options) { return; }
         const {scanning: {hidePopupOnCursorExit, hidePopupOnCursorExitDelay}} = this._options;
         if (hidePopupOnCursorExit) {
@@ -439,9 +610,38 @@ export class Frontend {
     }
 
     /**
+     * @param {Event} event
+     */
+    _onGsmOverlayHover(event) {
+        const detail = /** @type {{active?: boolean, x?: number, y?: number, overText?: boolean, overPopup?: boolean}|undefined} */ (
+            event instanceof CustomEvent ? /** @type {CustomEvent<unknown>} */ (event).detail : void 0
+        );
+        if (detail?.active === false) {
+            this._gsmOverlayHoverState = null;
+            this._stopClearSelectionDelayed();
+            return;
+        }
+        if (detail?.active !== true || typeof detail.x !== 'number' || typeof detail.y !== 'number') { return; }
+        if (!Number.isFinite(detail.x) || !Number.isFinite(detail.y)) { return; }
+        const previous = this._gsmOverlayHoverState;
+        const hover = {x: detail.x, y: detail.y, overText: detail.overText === true, overPopup: detail.overPopup === true};
+        this._gsmOverlayHoverState = hover;
+        if (this._isGsmGamepadNavigationActive()) { return; }
+        if (hover.overText || hover.overPopup) {
+            // Re-entering the same word may not cause another successful scan.
+            if (hover.overPopup || !previous?.overText) { this._stopClearSelectionDelayed(); }
+            return;
+        }
+        if (this._options?.scanning.autoHideResults) {
+            void this._clearSelectionDelayed(this._options.scanning.hideDelay, false, false);
+        }
+    }
+
+    /**
      * @param {boolean} passive
      */
     _clearSelection(passive) {
+        this._gsmLookupSequence += 1;
         this._stopClearSelectionDelayed();
         if (this._popup !== null) {
             void this._popup.clearAutoPlayTimer();
@@ -462,6 +662,14 @@ export class Frontend {
      * @private
      */
     async _isPointerOverAnyPopup() {
+        const hover = this._gsmOverlayHoverState;
+        if (hover) {
+            if (hover.overPopup) { return true; }
+            // Native mouseout can be lost during Magpie handoff. The overlay's
+            // latest point takes precedence over cached mouse-over flags.
+            // containsPoint also covers child popups and closed shadow hosts.
+            return this._popup !== null && await this._popup.containsPoint(hover.x, hover.y);
+        }
         if (this._isPointerOverPopup) {
             return true;
         }
@@ -502,21 +710,28 @@ export class Frontend {
      */
     async _clearSelectionDelayed(delay, restart, passive) {
         if (!this._textScanner.hasSelection()) { return; }
+        const delayToken = this._clearSelectionDelayToken;
 
         // Add a small delay to allow mouseover events to be processed
         await new Promise((resolve) => {
             setTimeout(resolve, 50);
         });
 
+        if (delayToken !== this._clearSelectionDelayToken) { return; }
+
         // Always check if pointer is over any popup before clearing
         if (await this._isPointerOverAnyPopup()) { return; }
+        if (delayToken !== this._clearSelectionDelayToken) { return; }
 
         if (delay > 0) {
             if (this._clearSelectionTimer !== null && !restart) { return; } // Already running
             this._stopClearSelectionDelayed();
+            const timerToken = this._clearSelectionDelayToken;
             this._clearSelectionTimer = setTimeout(async () => {
                 this._clearSelectionTimer = null;
+                if (timerToken !== this._clearSelectionDelayToken) { return; }
                 if (await this._isPointerOverAnyPopup()) { return; }
+                if (timerToken !== this._clearSelectionDelayToken) { return; }
                 this._clearSelection(passive);
             }, delay);
         } else {
@@ -528,6 +743,7 @@ export class Frontend {
      * @returns {void}
      */
     _stopClearSelectionDelayed() {
+        this._clearSelectionDelayToken += 1;
         if (this._clearSelectionTimer !== null) {
             clearTimeout(this._clearSelectionTimer);
             this._clearSelectionTimer = null;
@@ -570,8 +786,10 @@ export class Frontend {
         });
         this._updateTextScannerEnabled();
 
-        if (this._pageType !== 'web') {
-            const excludeSelectors = ['.scan-disable', '.scan-disable *'];
+        if (this._pageType === 'web') {
+            this._textScanner.excludeSelector = GSM_YOMITAN_SCAN_DISABLE_SELECTOR;
+        } else {
+            const excludeSelectors = [GSM_YOMITAN_SCAN_DISABLE_SELECTOR, '.scan-disable', '.scan-disable *'];
             if (!scanningOptions.enableOnPopupExpressions) {
                 excludeSelectors.push('.source-text', '.source-text *');
             }

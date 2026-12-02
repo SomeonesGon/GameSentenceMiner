@@ -62,7 +62,6 @@ https://github.com/user-attachments/assets/07240472-831a-40e6-be22-c64b880b0d66
 ### 🖥️ Overlay
 GSM includes a transparent overlay for instant dictionary lookups.
 
-Currently Windows only, Linux and Mac support are WIP.
 *   Hover over characters in-game to see definitions via Yomitan.
 *   Create cards without ever leaving the game window.
 *   Automatically Generated Furigana Display In Game.
@@ -73,7 +72,7 @@ Currently Windows only, Linux and Mac support are WIP.
 Track your immersion habits with the stats dashboard.
 *   **Kanji Grid:** View every Kanji you've encountered and click them to see their source sentences.
 *   **Goals:** Set daily reading targets.
-*   **Database Management:** Clean up and organize your mining history.
+*   **Tools:** Clean up and organize your mining history.
 
 ![stats](docs/images/overview2.png)
 
@@ -81,7 +80,7 @@ Track your immersion habits with the stats dashboard.
 
 ## 🚀 Getting Started
 
-1.  **Download:** Get the [latest release](https://github.com/bpwhelan/GameSentenceMiner/releases).
+1.  **Download:** Get the [latest release](https://github.com/bpwhelan/GameSentenceMiner/releases/latest).
 2.  **Install:** Watch the [Installation Guide](https://www.youtube.com/watch?v=sVL9omRbGc4).
 3.  **Requirements:**
     *   An Anki tool (Yomitan, JL, etc.)
@@ -95,15 +94,23 @@ For full setup guides and configuration details, check the [Wiki](https://docs.g
 ## ❤️ Acknowledgements
 
 *   [OwOCR](https://github.com/AuroraWright/owocr) & [MeikiOCR](https://github.com/rtr46/meikiocr) for the OCR backend.
+*   [vita-vn-ocr (VOCR)](https://github.com/bee-san/vita-vn-ocr) by [bee-san](https://github.com/bee-san) for the lightweight Japanese OCR models, line detector, and C runtime.
 *   [Renji's Texthooker](https://github.com/Renji-XD/texthooker-ui) & [Saplling](https://github.com/Saplling/transparent-texthooker-overlay).
 *   [exSTATic](https://github.com/KamWithK/exSTATic) for the stats design inspiration.
+*   [Jiten](https://jiten.moe/), [VNDB](https://vndb.org/), [Anilist](https://anilist.co/), and [IGDB](https://www.igdb.com/) for stats metadata.
+*   [Jiten Reader](https://jiten.moe/reader) which is available in GSM's overlay.
 *   [chaiNNer](https://github.com/chaiNNer-org/chaiNNer) for the Python integration strategy.
+*   [Yomitan](https://github.com/yomidevs/yomitan) for the integrated popup dictionary overlay.
+*   [LunaTranslator](https://github.com/HIllya51/LunaTranslator) for text hooking support.
+*   [Textractor](https://github.com/Chenx221/Textractor) for text hooking support.
+*   [Agent](https://github.com/0xDC00/agent) & [Agent Scripts](https://github.com/0xDC00/scripts) for game text hooking support.
+*   [Sugoi Hook](https://github.com/sugoi-toolkit-official/sugoi-hook) for text hooking inspiration and CLI binaries.
 
 ### Integrated Components
 
 This project includes modified versions of the following libraries, I got tired of submodule hell so I've included them directly here for easier management all credits go to the original authors:
 
-*   **Texthooker UI**
+*   **TextFeed Page**
     - GSM: https://github.com/bpwhelan/GameSentenceMiner/tree/main/texthooker
     - Original: [Renji-XD/texthooker-ui](https://github.com/Renji-XD/texthooker-ui)  
 
@@ -117,12 +124,8 @@ This project includes modified versions of the following libraries, I got tired 
 
 ## Star History
 
-<a href="https://www.star-history.com/#bpwhelan/GameSentenceMiner&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=bpwhelan/GameSentenceMiner&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=bpwhelan/GameSentenceMiner&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=bpwhelan/GameSentenceMiner&type=date&legend=top-left" />
- </picture>
+<a href="https://github.com/bpwhelan/GameSentenceMiner/stargazers">
+  <img alt="Star History Chart" src="assets/star-history.svg" />
 </a>
 
 ## Sponsors

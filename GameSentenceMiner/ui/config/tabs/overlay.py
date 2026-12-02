@@ -1,75 +1,76 @@
 from __future__ import annotations
 
-from PyQt6.QtWidgets import QCheckBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QWidget
+from PyQt6.QtWidgets import (
+    QFormLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 from typing import TYPE_CHECKING
+
+from GameSentenceMiner.ui.config.safety import safe_config_call, safe_config_callback
+from GameSentenceMiner.util.docs import DOCS_URLS
 
 if TYPE_CHECKING:
     from GameSentenceMiner.ui.config_gui_qt import ConfigWindow
 
 
+@safe_config_call(name="overlay.open_connected_overlay_settings")
+def _open_connected_overlay_settings(window: "ConfigWindow") -> None:
+    from GameSentenceMiner.web.gsm_websocket import request_overlay_settings_open
+
+    if request_overlay_settings_open():
+        return
+
+    QMessageBox.information(
+        window,
+        "Overlay Not Connected",
+        "The main overlay is not connected to /ws/overlay right now.",
+    )
+
+
 def build_overlay_tab(window: ConfigWindow, i18n: dict) -> QWidget:
+    # OCR/capture and other overlay settings are now edited in the overlay's own
+    # settings window (the single home for them); this tab just links there.
     widget = QWidget()
-    layout = QFormLayout(widget)
-    layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+    root_layout = QVBoxLayout(widget)
     tabs_i18n = i18n.get("tabs", {})
 
-    layout.addRow(window._create_labeled_widget(tabs_i18n, "overlay", "websocket_port"), window.overlay_websocket_port_edit)
-    layout.addRow(window._create_labeled_widget(tabs_i18n, "overlay", "overlay_monitor"), window.overlay_monitor_combo)
-    layout.addRow(window._create_labeled_widget(tabs_i18n, "overlay", "overlay_engine"), window.overlay_engine_combo)
-    layout.addRow(
-        window._create_labeled_widget(tabs_i18n, "overlay", "manual_overlay_scan_hotkey"),
-        window.manual_overlay_scan_hotkey_edit,
+    docs_form = QFormLayout()
+    docs_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+    docs_form.addRow(
+        "Documentation:",
+        window._create_docs_links_widget([("Overlay Guide", DOCS_URLS["overlay"])]),
     )
+    root_layout.addLayout(docs_form)
 
-    texthooker_widget = QWidget()
-    texthooker_layout = QHBoxLayout(texthooker_widget)
-    texthooker_layout.setContentsMargins(0, 0, 0, 0)
-    texthooker_layout.addWidget(window.add_overlay_to_texthooker_check)
-    texthooker_label = QLabel("Send Overlay Lines to Texthooker on Hotkey")
-    texthooker_label.setStyleSheet("color: #FF0000; font-weight: bold;")
-    texthooker_label.setToolTip(
-        "WARNING: When you use the manual overlay scan hotkey, any new lines found will be sent to the texthooker stream. Only enable if you understand the implications."
+    notice = QLabel(
+        "OCR / capture and other overlay settings now live in the overlay's own settings "
+        "window (Capture tab), which edits them directly for your active GSM profile. "
+        "Open it below to change the OCR engine, monitor, capture areas, periodic scanning, "
+        "and OCR-result options."
     )
-    texthooker_layout.addWidget(texthooker_label)
-    texthooker_layout.addStretch()
-    layout.addRow(texthooker_widget)
+    notice.setWordWrap(True)
+    notice.setStyleSheet("color: #9fb7d9;")
+    root_layout.addWidget(notice)
 
-    periodic_group = window._create_group_box("Periodic Scanning")
-    periodic_layout = QFormLayout()
-    periodic_layout.addRow(window._create_labeled_widget(tabs_i18n, "overlay", "periodic"), window.periodic_check)
-    periodic_layout.addRow(window._create_labeled_widget(tabs_i18n, "overlay", "periodic_interval"), window.periodic_interval_edit)
-    periodic_layout.addRow(window._create_labeled_widget(tabs_i18n, "overlay", "periodic_ratio"), window.periodic_ratio_edit)
-    periodic_group.setLayout(periodic_layout)
-    layout.addRow(periodic_group)
-
-    min_char_widget = QWidget()
-    min_char_layout = QHBoxLayout(min_char_widget)
-    min_char_layout.setContentsMargins(0, 0, 0, 0)
-    min_char_layout.addWidget(window.overlay_minimum_character_size_edit)
-    find_size_button = QPushButton(tabs_i18n.get("overlay", {}).get("minimum_character_size_finder_button", "Find Size"))
-    find_size_button.clicked.connect(window.open_minimum_character_size_selector)
-    min_char_layout.addWidget(find_size_button)
-    layout.addRow(window._create_labeled_widget(tabs_i18n, "overlay", "minimum_character_size"), min_char_widget)
-
-    layout.addRow(window._create_labeled_widget(tabs_i18n, "overlay", "use_ocr_area_config"), window.use_ocr_area_config_check)
-
-    reset_widget = window._create_reset_button("overlay", window._create_overlay_tab)
-    layout.addRow(reset_widget)
-
-    try:
-        window.ocr_full_screen_instead_of_obs_checkbox = QCheckBox(
-            window.i18n.get("overlay", {}).get("ocr_full_screen_instead_of_obs", "Use old overlay capture method (debug)")
+    open_overlay_settings_button = QPushButton(
+        tabs_i18n.get("overlay", {}).get("open_connected_overlay_settings_button", "Open Main Overlay Settings")
+    )
+    open_overlay_settings_button.setToolTip(
+        tabs_i18n.get("overlay", {}).get(
+            "open_connected_overlay_settings_tooltip",
+            "Open the Electron overlay settings window through the connected /ws/overlay session.",
         )
-    except Exception:
-        window.ocr_full_screen_instead_of_obs_checkbox = QCheckBox("Use old overlay capture method (debug)")
-    window.ocr_full_screen_instead_of_obs_checkbox.setStyleSheet("color: #FF0000;")
-    try:
-        window.ocr_full_screen_instead_of_obs_checkbox.setToolTip(
-            window.i18n.get("overlay", {}).get(
-                "ocr_full_screen_instead_of_obs_tooltip", "Use old overlay capture method instead of OBS. Debug only."
-            )
+    )
+    open_overlay_settings_button.clicked.connect(
+        safe_config_callback(
+            lambda: _open_connected_overlay_settings(window),
+            name="overlay.open_connected_overlay_settings_button",
         )
-    except Exception:
-        pass
-    layout.addRow(window.ocr_full_screen_instead_of_obs_checkbox)
+    )
+    root_layout.addWidget(open_overlay_settings_button)
+    root_layout.addStretch(1)
     return widget
