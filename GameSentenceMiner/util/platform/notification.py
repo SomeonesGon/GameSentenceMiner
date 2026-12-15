@@ -57,7 +57,7 @@ def open_browser_window(note_id, query=None):
     try:
         from GameSentenceMiner.util.config.configuration import get_config
 
-        _key = (get_config().anki.api_key or "").strip()
+        _key = (getattr(get_config().anki, "api_key", "") or "").strip()
     except Exception:
         _key = ""
     data = {
@@ -101,7 +101,7 @@ def open_anki_card(note_id):
     try:
         from GameSentenceMiner.util.config.configuration import get_config
 
-        _key = (get_config().anki.api_key or "").strip()
+        _key = (getattr(get_config().anki, "api_key", "") or "").strip()
     except Exception:
         _key = ""
     data = {"action": "guiEditNote", "version": 6, "params": {"note": note_id}}

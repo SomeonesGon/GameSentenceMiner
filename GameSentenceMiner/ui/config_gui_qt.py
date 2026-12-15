@@ -2980,7 +2980,7 @@ class ConfigWindow(QWidget):
 
     def _anki_invoke(self, action, **params):
         url = (self.anki_url_edit.text() or get_config().anki.url).strip()
-        api_key = (self.anki_api_key_edit.text() or get_config().anki.api_key or "").strip()
+        api_key = (self.anki_api_key_edit.text() or getattr(get_config().anki, "api_key", "") or "").strip()
         payload = {"action": action, "version": 6, "params": params}
         if api_key:
             payload["key"] = api_key

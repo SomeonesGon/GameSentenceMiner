@@ -52,9 +52,8 @@ def _fetch_all_expression_values() -> set[str] | None:
             "params": {"query": f"{word_field}:_*"},
         }
         try:
-            from GameSentenceMiner.util.config.configuration import get_config
-
-            _key = (get_config().anki.api_key or "").strip()
+            _anki_cfg = get_config().anki
+            _key = (getattr(_anki_cfg, "api_key", "") or "").strip()
         except Exception:
             _key = ""
         if _key:

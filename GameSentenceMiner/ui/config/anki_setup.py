@@ -334,7 +334,7 @@ class RecommendedAnkiDialog(QDialog):
         try:
             from GameSentenceMiner.util.config.configuration import get_config
 
-            api_key = (get_config().anki.api_key or "").strip()
+            api_key = (getattr(get_config().anki, "api_key", "") or "").strip()
         except Exception:
             api_key = ""
 

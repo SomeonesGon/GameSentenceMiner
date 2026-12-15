@@ -3178,7 +3178,7 @@ def convert_to_base64(file_path):
 def request(action, **params):
     payload = {"action": action, "params": params, "version": 6}
     try:
-        api_key = (get_config().anki.api_key or "").strip()
+        api_key = (getattr(get_config().anki, "api_key", "") or "").strip()
     except Exception:
         api_key = ""
     if api_key:
@@ -4340,7 +4340,10 @@ def monitor_anki():
 # Fetch recent note IDs from Anki
 def get_note_ids():
     _payload = {"action": "findNotes", "version": 6, "params": {"query": "added:1"}}
-    _key = (get_config().anki.api_key or "").strip()
+    try:
+        _key = (getattr(get_config().anki, "api_key", "") or "").strip()
+    except Exception:
+        _key = ""
     if _key:
         _payload["key"] = _key
     response = requests.post(
