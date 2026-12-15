@@ -315,6 +315,10 @@
             "label": "Anki URL:",
             "tooltip": "AnkiConnectの接続URL。"
           },
+          "api_key": {
+            "label": "AnkiConnect API Key:",
+            "tooltip": "AnkiConnectのAPIキー（任意）。未設定の場合は空欄のまま。"
+          },
           "sentence_field": {
             "label": "文章フィールド:",
             "tooltip": "Ankiの文章用フィールド名。"

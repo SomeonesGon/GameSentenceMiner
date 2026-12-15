@@ -46,13 +46,20 @@ def _fetch_all_expression_values() -> set[str] | None:
 
     try:
         # Step 1: find all notes that have a non-empty Expression field
-        find_payload = json.dumps(
-            {
-                "action": "findNotes",
-                "version": 6,
-                "params": {"query": f"{word_field}:_*"},
-            }
-        ).encode("utf-8")
+        _find_payload = {
+            "action": "findNotes",
+            "version": 6,
+            "params": {"query": f"{word_field}:_*"},
+        }
+        try:
+            from GameSentenceMiner.util.config.configuration import get_config
+
+            _key = (get_config().anki.api_key or "").strip()
+        except Exception:
+            _key = ""
+        if _key:
+            _find_payload["key"] = _key
+        find_payload = json.dumps(_find_payload).encode("utf-8")
 
         req = urllib.request.Request(url, data=find_payload, headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -71,13 +78,14 @@ def _fetch_all_expression_values() -> set[str] | None:
         batch_size = 500
         for i in range(0, len(note_ids), batch_size):
             batch = note_ids[i : i + batch_size]
-            info_payload = json.dumps(
-                {
-                    "action": "notesInfo",
-                    "version": 6,
-                    "params": {"notes": batch},
-                }
-            ).encode("utf-8")
+            _info_payload = {
+                "action": "notesInfo",
+                "version": 6,
+                "params": {"notes": batch},
+            }
+            if _key:
+                _info_payload["key"] = _key
+            info_payload = json.dumps(_info_payload).encode("utf-8")
 
             req = urllib.request.Request(url, data=info_payload, headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=30) as resp:

@@ -54,6 +54,12 @@ def open_browser_window(note_id, query=None):
     url = "http://localhost:8765"
     headers = {"Content-Type": "application/json"}
 
+    try:
+        from GameSentenceMiner.util.config.configuration import get_config
+
+        _key = (get_config().anki.api_key or "").strip()
+    except Exception:
+        _key = ""
     data = {
         "action": "guiBrowse",
         "version": 6,
@@ -61,6 +67,8 @@ def open_browser_window(note_id, query=None):
             "query": f"nid:{note_id}" if not query else query,
         },
     }
+    if _key:
+        data["key"] = _key
 
     try:
         if query:
@@ -71,6 +79,8 @@ def open_browser_window(note_id, query=None):
                     "query": "nid:1",
                 },
             }
+            if _key:
+                blank_req_data["key"] = _key
             requests.post(url, json=blank_req_data, headers=headers)
         response = requests.post(url, json=data, headers=headers)
         if response.status_code == 200:
@@ -88,7 +98,15 @@ def open_anki_card(note_id):
     url = "http://localhost:8765"
     headers = {"Content-Type": "application/json"}
 
+    try:
+        from GameSentenceMiner.util.config.configuration import get_config
+
+        _key = (get_config().anki.api_key or "").strip()
+    except Exception:
+        _key = ""
     data = {"action": "guiEditNote", "version": 6, "params": {"note": note_id}}
+    if _key:
+        data["key"] = _key
 
     try:
         response = requests.post(url, json=data, headers=headers)

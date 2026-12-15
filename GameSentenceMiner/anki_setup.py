@@ -252,8 +252,9 @@ class SetupResult:
 class AnkiSetupClient:
     MAX_PACKAGE_BYTES = 64 * 1024 * 1024
 
-    def __init__(self, url: str, download_directory: Path):
+    def __init__(self, url: str, download_directory: Path, api_key: str = ""):
         self.url = url.strip()
+        self.api_key = (api_key or "").strip()
         if urlparse(self.url).scheme not in ("http", "https") or not urlparse(self.url).hostname:
             raise AnkiSetupError("Enter an HTTP or HTTPS AnkiConnect URL.")
         self.download_directory = Path(download_directory)
@@ -262,8 +263,11 @@ class AnkiSetupClient:
 
     def invoke(self, action: str, **params):
         try:
+            payload = {"action": action, "version": 6, "params": params}
+            if self.api_key:
+                payload["key"] = self.api_key
             response = self.session.post(
-                self.url, json={"action": action, "version": 6, "params": params}, timeout=(5, 30)
+                self.url, json=payload, timeout=(5, 30)
             )
             response.raise_for_status()
             data = response.json()

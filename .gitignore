@@ -165,3 +165,8 @@ electron-src/assets/prerelease.json
 /native/gsm-runtime/bin
 /native/gsm-runtime/target
 /temp
+
+# Tauri build artifacts (local experimentation)
+/src-tauri/gen
+/src-tauri/target
+/target

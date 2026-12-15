@@ -828,6 +828,7 @@ class ConfigWindow(QWidget):
                     skip_confirmation_for_unvoiced=self.anki_skip_confirmation_for_unvoiced_check.isChecked(),
                     auto_accept_timer=self._get_auto_accept_timer_value(),
                     url=self.anki_url_edit.text(),
+                    api_key=self.anki_api_key_edit.text(),
                     note_type=self.anki_note_type_combo.currentText(),
                     available_fields=list(self._anki_available_fields),
                     sentence=AnkiField(
@@ -1585,6 +1586,8 @@ class ConfigWindow(QWidget):
         self.anki_field_grouping_additional_fields_edit = QLineEdit()
         self.anki_field_grouping_overwrite_check = QCheckBox()
         self.anki_url_edit = QLineEdit()
+        self.anki_api_key_edit = QLineEdit()
+        self.anki_api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.anki_note_type_combo = self._create_anki_field_combo()
         self.sentence_field_edit = self._create_anki_field_combo()
         self.sentence_audio_field_edit = self._create_anki_field_combo()
@@ -2977,7 +2980,10 @@ class ConfigWindow(QWidget):
 
     def _anki_invoke(self, action, **params):
         url = (self.anki_url_edit.text() or get_config().anki.url).strip()
+        api_key = (self.anki_api_key_edit.text() or get_config().anki.api_key or "").strip()
         payload = {"action": action, "version": 6, "params": params}
+        if api_key:
+            payload["key"] = api_key
         headers = {"Content-Type": "application/json"}
         response = requests.post(url, json=payload, headers=headers, timeout=8)
         response.raise_for_status()
@@ -3295,6 +3301,7 @@ class ConfigWindow(QWidget):
         )
         self.anki_field_grouping_overwrite_check.setChecked(bool(getattr(s.anki, "field_grouping_overwrite", False)))
         self._set_text_value(self.anki_url_edit, s.anki.url)
+        self._set_text_value(self.anki_api_key_edit, s.anki.api_key)
         self._suppress_anki_field_refresh = True
         self._last_anki_note_type_refresh = None
         self.anki_note_type_combo.setCurrentText(s.anki.note_type)

@@ -892,6 +892,7 @@ class Anki:
     confirmation_gamepad_expand_audio_start: str = "4"
     confirmation_gamepad_expand_audio_end: str = "5"
     url: str = "http://127.0.0.1:8765"
+    api_key: str = ""
     note_type: str = ""
     available_fields: List[str] = field(default_factory=list)
     sentence: AnkiField = field(
@@ -1828,6 +1829,7 @@ class ProfileConfig:
         )
 
         self.anki.url = config_data["anki"].get("url", self.anki.url)
+        self.anki.api_key = config_data["anki"].get("api_key", self.anki.api_key)
         self.anki.sentence_field = config_data["anki"].get("sentence_field", self.anki.sentence_field)
         self.anki.sentence_audio_field = config_data["anki"].get("sentence_audio_field", self.anki.sentence_audio_field)
         self.anki.word_field = config_data["anki"].get("word_field", self.anki.word_field)
@@ -2388,6 +2390,7 @@ class Config:
             self.sync_shared_field(config.hotkeys, profile.hotkeys, "open_utility")
             self.sync_shared_field(config.hotkeys, profile.hotkeys, "play_latest_audio")
             self.sync_shared_field(config.anki, profile.anki, "url")
+            self.sync_shared_field(config.anki, profile.anki, "api_key")
             self.sync_shared_field(config.anki, profile.anki, "sentence_field")
             self.sync_shared_field(config.anki, profile.anki, "sentence_field_enabled")
             self.sync_shared_field(config.anki, profile.anki, "sentence_field_overwrite")

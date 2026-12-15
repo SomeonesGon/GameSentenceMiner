@@ -1,7 +1,14 @@
 name: Build Electron App (macOS)
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
+
+concurrency:
+  group: release-mac-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write

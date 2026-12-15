@@ -326,6 +326,10 @@
             "label": "Anki URL:",
             "tooltip": "The URL to connect to your Anki instance."
           },
+          "api_key": {
+            "label": "AnkiConnect API Key:",
+            "tooltip": "Optional API key for AnkiConnect. Leave blank if not configured."
+          },
           "sentence_field": {
             "label": "Sentence:",
             "tooltip": "Field in Anki for the main sentence."

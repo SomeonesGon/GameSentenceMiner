@@ -331,9 +331,15 @@ class RecommendedAnkiDialog(QDialog):
     def _with_client(self, operation):
         url = self.current_context()[1]
         directory = Path(get_app_directory()) / "downloads" / "anki-note-types"
+        try:
+            from GameSentenceMiner.util.config.configuration import get_config
+
+            api_key = (get_config().anki.api_key or "").strip()
+        except Exception:
+            api_key = ""
 
         def run():
-            client = AnkiSetupClient(url, directory)
+            client = AnkiSetupClient(url, directory, api_key=api_key)
             try:
                 return operation(client)
             finally:

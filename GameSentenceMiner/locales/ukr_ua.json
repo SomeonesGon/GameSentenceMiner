@@ -320,6 +320,10 @@
             "label": "URL Anki:",
             "tooltip": "URL для підключення до вашого екземпляра Anki."
           },
+          "api_key": {
+            "label": "AnkiConnect API Key:",
+            "tooltip": "Необов'язковий API-ключ для AnkiConnect. Залиште порожнім, якщо не налаштовано."
+          },
           "sentence_field": {
             "label": "Речення:",
             "tooltip": "Поле в Anki для основного речення."

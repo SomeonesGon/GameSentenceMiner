@@ -1,4 +1,7 @@
 import { Notification, shell } from 'electron';
+import * as fs from 'fs';
+import * as path from 'path';
+import { getBaseDir } from './data_dir.js';
 import { getIconPath } from './main.js';
 
 // Utility logger (replace with your own logger if needed)
@@ -119,7 +122,30 @@ export async function openAnkiCard(noteId: number) {
 // Helper function to make AnkiConnect requests. Prefer `fetch` when available,
 // otherwise fall back to Node's `http.request`. Returns parsed JSON on success
 // or `null` on failure.
+function getAnkiConnectKey(): string {
+    try {
+        const configPath = path.join(getBaseDir(), 'config.json');
+        if (!fs.existsSync(configPath)) return '';
+        const raw = fs.readFileSync(configPath, 'utf8').replace(/^\uFEFF/, '');
+        const config = JSON.parse(raw);
+        const profiles = config?.configs;
+        let profile: any = config;
+        if (profiles && typeof profiles === 'object') {
+            const current = typeof config?.current_profile === 'string' ? config.current_profile : 'Default';
+            profile = profiles[current] || profiles.Default || Object.values(profiles)[0] || config;
+        }
+        const key = profile?.anki?.api_key ?? config?.anki?.api_key;
+        return typeof key === 'string' ? key.trim() : '';
+    } catch {
+        return '';
+    }
+}
+
 async function invokeAnki(data: any): Promise<any> {
+    const key = getAnkiConnectKey();
+    if (key) {
+        data = { ...data, key };
+    }
     const postData = JSON.stringify(data);
 
     // Try fetch first (available in modern Node/Electron runtimes)
