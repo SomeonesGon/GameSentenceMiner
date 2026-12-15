@@ -1680,6 +1680,7 @@ function runGSM(command: string, args: string[], onSpawn?: () => void): Promise<
             detached: !isWindows(),
             env: {
                 ...getSanitizedPythonEnv(),
+                PYTHONPATH: path.join(getResourcesDir()),
                 GSM_ELECTRON: '1',
                 GSM_DATA_DIR: BASE_DIR,
                 GSM_NATIVE_HELPER_ROOT: path.join(getResourcesDir(), 'native'),
