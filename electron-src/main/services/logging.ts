@@ -48,6 +48,18 @@ export function initializeDesktopLogging(
     baseDirectory: string,
     context: { appVersion?: string; packaged?: boolean; appPath?: string } = {},
 ): void {
+    const silenceBrokenPipe = (stream: NodeJS.WriteStream | undefined) => {
+        stream?.on('error', (err: NodeJS.ErrnoException) => {
+            if (err?.code === 'EPIPE') {
+                log.transports.console.level = false;
+                return;
+            }
+            throw err;
+        });
+    };
+    silenceBrokenPipe(process.stdout);
+    silenceBrokenPipe(process.stderr);
+
     const logs = path.join(baseDirectory, 'logs');
     configureLogFile(log, path.join(logs, 'desktop.log'));
     processLogger = log.create({ logId: 'process-output' });
