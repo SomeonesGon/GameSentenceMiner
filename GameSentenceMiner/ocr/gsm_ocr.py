@@ -1349,7 +1349,7 @@ class TwoPassOCRControllerV2(TwoPassOCRController):
         if texts_stable:
             stable_frames = pending.stable_frames + 1
             self._store_v2_pending_text(
-                text=text,
+                text=text or pending.text,
                 raw_text=raw_text,
                 orig_text_string=candidate_text,
                 orig_text_list=orig_text_list,
@@ -1587,6 +1587,15 @@ class TwoPassOCRControllerV2(TwoPassOCRController):
 
     def _v2_is_already_processed_text(self, text: str, chunks: list | None = None) -> bool:
         if not self._v2_last_processed_text:
+            return False
+        prev_norm = _v2_normalized_text(self._v2_last_processed_text)
+        new_norm = _v2_normalized_text(text)
+        if (
+            prev_norm
+            and new_norm
+            and len(new_norm) >= len(prev_norm) + 2
+            and is_evolving_text(prev_norm, new_norm, settings=self.config.compare_settings)
+        ):
             return False
         if chunks and self._v2_last_processed_chunks:
             # OCR1 may keep only a persistent UI fragment after the dialogue

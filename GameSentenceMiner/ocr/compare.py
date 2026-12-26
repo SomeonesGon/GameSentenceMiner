@@ -215,6 +215,15 @@ def _chunk_is_covered_by_previous(
         return False
 
     active_settings = _resolve_settings(settings)
+    # If new_chunk extends an earlier chunk with new trailing text, do not
+    # suppress it as already covered.
+    if any(
+        len(new_chunk) >= len(prev_chunk) + 2
+        and is_evolving_text(prev_chunk, new_chunk, settings=active_settings)
+        for prev_chunk in prev_chunks
+    ):
+        return False
+
     # Exact containment is the strongest signal and also covers short chunks.
     if new_chunk in prev_flat:
         return True
