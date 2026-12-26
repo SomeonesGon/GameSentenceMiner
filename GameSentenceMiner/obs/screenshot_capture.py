@@ -783,7 +783,7 @@ def is_image_empty(
     *,
     tolerance: int = 5,
     black_threshold: int = 30,
-    sample_step: int = 64,
+    sample_step: int = 8,
 ) -> bool:
     """
     Cheap detector for inactive/blank capture frames.

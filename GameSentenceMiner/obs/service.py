@@ -910,8 +910,10 @@ class OBSService:
         # direct Windows Graphics Capture of the game window — WGC bypasses OBS and can
         # return a stale buffered frame (or a wrong/stale HWND's content) after the game
         # has closed, which would keep the buffer running on a black OBS scene.
-        img = get_screenshot_PIL(compression=50, img_format="jpg", width=8, height=8, force_obs=True)
-        result = None if not img else not is_image_empty(img)
+        # Use a small-but-readable probe (160x90) and full pixel sampling so thin
+        # text or small UI on a mostly black screen is not averaged away.
+        img = get_screenshot_PIL(compression=85, img_format="jpg", width=160, height=90, force_obs=True)
+        result = None if not img else not is_image_empty(img, sample_step=1)
         with self._state_lock:
             if self.state.current_scene != probe_scene:
                 return None

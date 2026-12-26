@@ -113,7 +113,7 @@ function getAutoUpdater(forceDev: boolean = false): AppUpdater {
 
     autoUpdater.setFeedURL({
         provider: 'github',
-        owner: 'bpwhelan',
+        owner: 'SomeonesGon',
         repo: 'GameSentenceMiner',
         private: false,
         releaseType: wantPreRelease ? 'prerelease' : 'release',

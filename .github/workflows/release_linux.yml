@@ -19,10 +19,13 @@ permissions:
 
 jobs:
   electron-build-linux:
+    if: "!contains(github.event.head_commit.message, '[skip ci]') && github.actor != 'github-actions[bot]'"
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -84,26 +87,69 @@ jobs:
         run: |
           npm ci --prefer-offline --no-audit --fund=false
 
-      - name: Get version from package.json
+      - name: Bump version in package.json and pyproject.toml
         id: version_check
         run: |
-          echo "Fetching version from package.json..."
-          PACKAGE_VERSION=$(jq -r .version < ./package.json)
-          if [ -z "$PACKAGE_VERSION" ]; then
-            echo "Error: Could not extract version from package.json"
+          NEW_VERSION=$(node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const base = pkg.version.split("-")[0];
+            const parts = base.split(".").map((n) => parseInt(n, 10) || 0);
+            while (parts.length < 3) parts.push(0);
+            parts[2] += 1;
+            pkg.version = parts.slice(0, 3).join(".");
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+            process.stdout.write(pkg.version);
+          ')
+          if [ -z "$NEW_VERSION" ]; then
+            echo "Error: Could not bump version in package.json"
             exit 1
           fi
-          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> $GITHUB_OUTPUT
+          npm run sync:version
+          echo "Bumped version to $NEW_VERSION"
+          echo "PACKAGE_VERSION=$NEW_VERSION" >> $GITHUB_OUTPUT
 
       - name: Build Electron app for Linux
         run: |
           npm run app:dist
+          npm run verify:overlay-package
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Upload to release
+      - name: Commit bumped version to main
+        id: commit_version
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json pyproject.toml
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: bump version to v${{ steps.version_check.outputs.PACKAGE_VERSION }} [skip ci]"
+            git push origin HEAD:main
+          fi
+          echo "RELEASE_SHA=$(git rev-parse HEAD)" >> $GITHUB_OUTPUT
+
+      - name: Publish Linux release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version_check.outputs.PACKAGE_VERSION }}
+          target_commitish: ${{ steps.commit_version.outputs.RELEASE_SHA }}
+          name: Release v${{ steps.version_check.outputs.PACKAGE_VERSION }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          files: |
+            dist/*.AppImage
+            dist/latest-linux.yml
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: linux-build-artifacts
-          path: dist/*.AppImage
+          path: |
+            dist/*.AppImage
+            dist/latest-linux.yml
           
