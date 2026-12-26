@@ -109,6 +109,12 @@ jobs:
           echo "Bumped version to $NEW_VERSION"
           echo "PACKAGE_VERSION=$NEW_VERSION" >> $GITHUB_OUTPUT
 
+      - name: Build bundled Python wheel (Linux)
+        run: |
+          rm -rf electron-src/assets/python-wheel
+          mkdir -p electron-src/assets/python-wheel
+          python -m pip wheel --no-deps --wheel-dir electron-src/assets/python-wheel .
+
       - name: Build Electron app for Linux
         run: |
           npm run app:dist

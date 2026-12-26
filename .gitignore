@@ -170,3 +170,4 @@ electron-src/assets/prerelease.json
 /src-tauri/gen
 /src-tauri/target
 /target
+/electron-src/assets/python-wheel/

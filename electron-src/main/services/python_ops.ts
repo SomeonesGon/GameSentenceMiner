@@ -4,6 +4,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 
 import {
     execFileAsync,
+    getAssetsDir,
     getResourcesDir,
     getSanitizedPythonEnv,
     isDev,
@@ -451,11 +452,14 @@ export function getBundledBackendSpecifier(): string {
         return preReleaseWheelPath;
     }
 
-    // Install from the fork's bundled source directory rather than upstream PyPI
-    // so custom version bumps and local backend fixes are always used.
-    const bundledSourcePath = getProjectPath();
-    if (fs.existsSync(path.join(bundledSourcePath, 'GameSentenceMiner'))) {
-        return bundledSourcePath;
+    // Install from the bundled fork wheel if present (avoids read-only FUSE mount
+    // and Rust-toolchain build failures, and avoids upstream PyPI).
+    const bundledWheelDir = path.join(getAssetsDir(), 'python-wheel');
+    if (fs.existsSync(bundledWheelDir)) {
+        const wheelFile = fs.readdirSync(bundledWheelDir).find((f) => f.toLowerCase().endsWith('.whl'));
+        if (wheelFile) {
+            return path.join(bundledWheelDir, wheelFile);
+        }
     }
 
     const version = getBundledBackendVersion();
