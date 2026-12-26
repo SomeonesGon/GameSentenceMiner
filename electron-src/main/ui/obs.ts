@@ -1344,15 +1344,50 @@ function clearOwnedOBSProcess(
     electronOBSLaunchStatus = status;
 }
 
+const MAX_OBS_STDERR_TAIL_CHARS = 4096;
+const OBS_SHUTDOWN_WAIT_TIMEOUT_MS = 5000;
+const OBS_SHUTDOWN_POLL_INTERVAL_MS = 100;
+
+async function waitForProcessExit(pid: number, timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline && isProcessRunning(pid)) {
+        await new Promise((resolve) => setTimeout(resolve, OBS_SHUTDOWN_POLL_INTERVAL_MS));
+    }
+}
+
 function trackOwnedOBSProcess(obsProcess: ChildProcess): void {
     electronOBSProcess = obsProcess;
+    let stderrTail = '';
+
+    obsProcess.stderr?.setEncoding('utf8');
+    obsProcess.stderr?.on('data', (chunk: string | Buffer) => {
+        stderrTail += String(chunk);
+        if (stderrTail.length > MAX_OBS_STDERR_TAIL_CHARS) {
+            stderrTail = stderrTail.slice(-MAX_OBS_STDERR_TAIL_CHARS);
+        }
+    });
 
     obsProcess.once('error', (error) => {
         logObsError('Electron-managed OBS launch failed:', error);
         clearOwnedOBSProcess(obsProcess, 'failed');
     });
 
-    obsProcess.once('exit', () => {
+    obsProcess.once('exit', (code, signal) => {
+        const trimmedStderr = stderrTail.trim();
+        const isUnexpectedExit =
+            (code !== null && code !== 0) || (signal !== null && signal !== 'SIGTERM');
+        if (isUnexpectedExit) {
+            const detail = `code=${code ?? 'null'}, signal=${signal ?? 'null'}`;
+            if (trimmedStderr) {
+                logObsError(
+                    `Electron-managed OBS exited unexpectedly (${detail}): ${trimmedStderr}`
+                );
+            } else {
+                logObsError(`Electron-managed OBS exited unexpectedly (${detail}).`);
+            }
+        } else if (trimmedStderr) {
+            console.warn(`Electron-managed OBS stderr on exit: ${trimmedStderr}`);
+        }
         clearOwnedOBSProcess(obsProcess);
     });
 }
@@ -1501,7 +1536,7 @@ async function launchOBSFromElectronInternal(
                 cwd: launchCommand.cwd,
                 detached: false,
                 shell: false,
-                stdio: 'ignore',
+                stdio: ['ignore', 'ignore', 'pipe'],
             }
         );
 
@@ -1677,10 +1712,13 @@ export async function closeOBSFromElectron(
         if (isWindows()) {
             await closeWindowsOBSGracefully(pid, execFileAsync);
             await snapshotOBSSettings('after OBS shutdown');
-        } else if (ownedProcess?.pid === pid) {
-            ownedProcess.kill('SIGTERM');
         } else {
-            process.kill(pid, 'SIGTERM');
+            if (ownedProcess?.pid === pid) {
+                ownedProcess.kill('SIGTERM');
+            } else {
+                process.kill(pid, 'SIGTERM');
+            }
+            await waitForProcessExit(pid, OBS_SHUTDOWN_WAIT_TIMEOUT_MS);
         }
         if (ownedProcess?.pid === pid) {
             electronOBSProcess = null;
