@@ -451,6 +451,13 @@ export function getBundledBackendSpecifier(): string {
         return preReleaseWheelPath;
     }
 
+    // Install from the fork's bundled source directory rather than upstream PyPI
+    // so custom version bumps and local backend fixes are always used.
+    const bundledSourcePath = getProjectPath();
+    if (fs.existsSync(path.join(bundledSourcePath, 'GameSentenceMiner'))) {
+        return bundledSourcePath;
+    }
+
     const version = getBundledBackendVersion();
     if (version) {
         const nextReleaseVersion = getNextReleaseVersion(version);

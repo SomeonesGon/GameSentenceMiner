@@ -88,10 +88,8 @@ async function checkForUpdates(
             return { updateAvailable: false, latestVersion: null };
         }
 
-        // Development installs use the local checkout, so a PyPI post release
-        // cannot be installed by that update path. Comparing against it would
-        // reinstall the same local version on every launch.
-        const latestVersion = isDev ? bundledVersion : await getLatestCompatibleVersion(bundledVersion);
+        // Use the bundled backend version directly rather than querying upstream PyPI.
+        const latestVersion = bundledVersion;
         console.log(`Latest compatible backend version: ${latestVersion}`);
 
         const decision = getBackendUpdateDecision(
