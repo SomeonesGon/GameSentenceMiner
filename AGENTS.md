@@ -33,6 +33,12 @@
 - Always run Ruff after Python changes.
 - Use `uv run ruff format GameSentenceMiner tests scripts` from the repo root.
 
+## Fork Linux Release & Update Workflow
+
+- See `.agents/WORKFLOW.md` for full details on this fork's CI, versioning, AppImage auto-update, and bundled Python wheel workflow.
+- Pushing to `origin/main` automatically bumps `package.json` + `pyproject.toml` (committed back with `[skip ci]`), builds a Linux `.AppImage` with a prebuilt Python wheel in `electron-src/assets/python-wheel/`, and publishes the release + `latest-linux.yml` to `SomeonesGon/GameSentenceMiner`.
+- Always `git pull --rebase origin main` before pushing if CI has run since your last commit. Do not manually bump versions in `package.json` / `pyproject.toml` unless intentionally overriding the next CI patch version.
+
 ## Localization (i18n)
 - All user-facing strings in Electron renderer components must use `t("key")` from `useTranslation()`. Never hardcode English text in JSX.
 - Locale files live in `electron-src/renderer/src/i18n/` (`en.json`, `ja.json`, `ukr.json`).
