@@ -634,7 +634,7 @@
       "title": "Actualizaciones",
       "autoUpdate": "Actualización automática:",
       "betaUpdates": "Actualizaciones beta:",
-      "betaTooltip": "Recibir actualizaciones beta de la rama develop. Solo se ofrecerán versiones más nuevas.",
+      "betaTooltip": "Recibir actualizaciones beta de la rama beta. Solo se ofrecerán versiones más nuevas.",
       "description": "Comprueba tanto el paquete del backend como la aplicación de escritorio desde aquí.",
       "backend": "Backend de GameSentenceMiner",
       "electronApp": "Aplicación Electron",

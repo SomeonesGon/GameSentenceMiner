@@ -37,6 +37,7 @@
 
 - See `.agents/WORKFLOW.md` for full details on this fork's CI, versioning, AppImage auto-update, and bundled Python wheel workflow.
 - Pushing to `origin/main` automatically bumps `package.json` + `pyproject.toml` (committed back with `[skip ci]`), builds a Linux `.AppImage` with a prebuilt Python wheel in `electron-src/assets/python-wheel/`, and publishes the release + `latest-linux.yml` to `SomeonesGon/GameSentenceMiner`.
+- Pushing to `origin/beta` triggers the pre-release workflow and publishes a GitHub pre-release (`v<version>-beta.N`) with beta update manifests (`beta-linux.yml`, `beta.yml`, `beta-mac.yml`). The app's **Beta Updates** setting pulls from those beta releases.
 - Always `git pull --rebase origin main` before pushing if CI has run since your last commit. Do not manually bump versions in `package.json` / `pyproject.toml` unless intentionally overriding the next CI patch version.
 
 ## Localization (i18n)

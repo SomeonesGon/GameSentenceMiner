@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
     getPullPreReleases: vi.fn(() => false),
     showMessageBox: vi.fn(),
     getInstalledPackageVersion: vi.fn(),
+    setFeedURL: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
@@ -21,7 +22,7 @@ vi.mock('electron-updater', () => ({
             checkForUpdates: mocks.checkForUpdates,
             downloadUpdate: mocks.downloadUpdate,
             quitAndInstall: mocks.quitAndInstall,
-            setFeedURL: vi.fn(),
+            setFeedURL: mocks.setFeedURL,
         }),
     },
 }));
@@ -121,6 +122,37 @@ describe('desktop update offers', () => {
         expect(manager.anyUpdateInProgress).toBe(false);
         await manager.installAppUpdate('2026.10.0');
         expect(mocks.downloadUpdate).toHaveBeenCalledTimes(2);
+    });
+
+    it('checks the stable channel and release feed by default', async () => {
+        await manager.checkAppUpdateStatus();
+        expect(mocks.setFeedURL).toHaveBeenLastCalledWith(expect.objectContaining({
+            provider: 'github',
+            owner: 'SomeonesGon',
+            repo: 'GameSentenceMiner',
+            releaseType: 'release',
+        }));
+        expect(electronUpdater.autoUpdater).toMatchObject({
+            channel: 'latest',
+            allowPrerelease: false,
+            allowDowngrade: true,
+        });
+    });
+
+    it('uses the beta channel and pre-release feed for beta updates', async () => {
+        mocks.getPullPreReleases.mockReturnValue(true);
+        await manager.checkAppUpdateStatus();
+        expect(mocks.setFeedURL).toHaveBeenLastCalledWith(expect.objectContaining({
+            provider: 'github',
+            owner: 'SomeonesGon',
+            repo: 'GameSentenceMiner',
+            releaseType: 'prerelease',
+        }));
+        expect(electronUpdater.autoUpdater).toMatchObject({
+            channel: 'beta',
+            allowPrerelease: true,
+            allowDowngrade: false,
+        });
     });
 
     it('hides stale offers when the release channel changes', async () => {

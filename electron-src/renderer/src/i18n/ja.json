@@ -783,7 +783,7 @@
       "title": "アップデート",
       "autoUpdate": "自動アップデート:",
       "betaUpdates": "ベータ版アップデート:",
-      "betaTooltip": "developブランチからベータ版アップデートを受け取ります。より新しいバージョンのみ提供されます。",
+      "betaTooltip": "betaブランチからベータ版アップデートを受け取ります。より新しいバージョンのみ提供されます。",
       "description": "バックエンドパッケージとデスクトップアプリの両方をここから確認できます。",
       "backend": "GameSentenceMinerバックエンド",
       "electronApp": "Electronアプリ",

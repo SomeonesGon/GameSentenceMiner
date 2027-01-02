@@ -801,7 +801,7 @@
       "title": "Updates",
       "autoUpdate": "Auto Update:",
       "betaUpdates": "Beta Updates:",
-      "betaTooltip": "Receive beta updates from the develop branch. Only newer versions will be offered.",
+      "betaTooltip": "Receive beta updates from the beta branch. Only newer versions will be offered.",
       "description": "Check both the backend package and the desktop app from here.",
       "backend": "GameSentenceMiner Backend",
       "electronApp": "Electron App",

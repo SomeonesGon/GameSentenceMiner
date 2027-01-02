@@ -634,7 +634,7 @@
       "title": "更新",
       "autoUpdate": "自动更新：",
       "betaUpdates": "测试版更新：",
-      "betaTooltip": "接收来自 develop 分支的测试版更新。仅提供较新版本。",
+      "betaTooltip": "接收来自 beta 分支的测试版更新。仅提供较新版本。",
       "description": "从此处检查后端包和桌面应用的更新。",
       "backend": "GameSentenceMiner 后端",
       "electronApp": "Electron 应用",

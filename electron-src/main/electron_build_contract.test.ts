@@ -85,6 +85,25 @@ describe('Electron build configuration', () => {
         expect(buildScript).not.toContain("'-A', 'x64'");
     });
 
+    it('builds marked beta pre-releases from the beta branch and publishes beta update manifests', () => {
+        const repoRoot = process.cwd();
+        const workflow = fs.readFileSync(
+            path.join(repoRoot, '.github', 'workflows', 'dev_release_exe.yml'),
+            'utf8',
+        );
+        const overlayWorkflow = fs.readFileSync(
+            path.join(repoRoot, '.github', 'workflows', 'build_overlay_server.yml'),
+            'utf8',
+        );
+
+        expect(workflow).toMatch(/on:\s*\n\s*push:\s*\n\s*branches:\s*\n\s*- beta/);
+        expect(workflow).toContain('prerelease: true');
+        expect(workflow).toContain('beta-linux.yml');
+        expect(workflow).toContain('dist/beta.yml');
+        expect(workflow).toContain('beta-mac.yml');
+        expect(overlayWorkflow).toMatch(/branches:\s*\n\s*- main\s*\n\s*- beta/);
+    });
+
     it('recreates signed Windows update metadata with the installed Electron Builder library', () => {
         const repoRoot = process.cwd();
         const workflow = fs.readFileSync(
