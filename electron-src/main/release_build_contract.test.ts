@@ -30,8 +30,22 @@ function readWorkflow(name: string): { jobs: Record<string, WorkflowJob> } {
 }
 
 const { jobs } = readWorkflow('release_exe.yml');
+const releaseSource = fs.readFileSync(
+    path.join(process.cwd(), '.github', 'workflows', 'release_exe.yml'),
+    'utf8',
+);
 
 describe('stable release overlay server build contract', () => {
+    it('runs stable releases for every platform from main pushes', () => {
+        expect(releaseSource).toMatch(/on:\s*\n\s*push:\s*\n\s*branches:\s*\n\s*- main/);
+        expect(releaseSource.match(/Build stable backend wheel/g)).toHaveLength(3);
+        expect(releaseSource.match(/smoke-test-wheel\.mjs electron-src\/assets\/python-wheel/g)).toHaveLength(3);
+        expect(releaseSource).toContain('dist/GameSentenceMiner-*-win-unpacked.zip');
+        expect(releaseSource).toContain('dist/latest.yml');
+        expect(releaseSource).toContain('dist/latest-linux.yml');
+        expect(releaseSource).toContain('dist/latest-mac-arm64.yml');
+    });
+
     it('resolves the overlay source tree from the release checkout', () => {
         const prepare = jobs['prepare-release'];
         const source = prepare.steps.find((step) => step.id === 'overlay_server_source');
