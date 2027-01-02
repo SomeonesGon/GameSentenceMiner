@@ -1,22 +1,29 @@
 <p align="center">
-    <img src="https://github.com/bpwhelan/GameSentenceMiner/blob/main/assets/gsm.png?raw=true" width="100" height="100" style="border-radius: 20px" alt="gamesentenceminer" />
+    <img src="../../assets/original.png" width="100" height="100" style="border-radius: 20px" alt="gamesentenceminer" />
 </p>
 
-<h1 align="center">GSM (GameSentenceMiner)</h1>
+<h1 align="center">GSM (GameSentenceMiner) — Linux Mint向けフォーク</h1>
 
 <p align="center">
     <b>ゲーム時間を語学の習得へ。</b><br>
 </p>
 
+<p align="center">
+    <b>これはLinux Mintの自分の環境に合わせたGameSentenceMinerの個人フォークです。</b><br>
+    元のプロジェクトではなく、元のプロジェクトと競合する目的もありません。<br>
+    元のプロジェクトは <a href="https://github.com/bpwhelan/GameSentenceMiner">bpwhelan/GameSentenceMiner</a> を参照してください。<br>
+    このページの寄付リンクは元のメンテナー（bpwhelan）のページに移動します。応援はそちらでお願いします。
+</p>
+
 <div align="center">
 
-[![Github All Releases](https://img.shields.io/github/downloads/bpwhelan/GameSentenceMiner/total.svg)](https://github.com/bpwhelan/GameSentenceMiner/releases)
+[![Github All Releases](https://img.shields.io/github/downloads/SomeonesGon/GameSentenceMiner/total.svg)](https://github.com/SomeonesGon/GameSentenceMiner/releases)
 <a href="https://github.com/sponsors/bpwhelan">
-        <img src="https://img.shields.io/static/v1?label=Sponsor&message=%E2%9D%A4&logo=GitHub&color=%23fe8e86" alt="Sponsor on GitHub">
+        <img src="https://img.shields.io/static/v1?label=Sponsor&message=%E2%9D%A4&logo=GitHub&color=%23fe8e86" alt="元のメンテナーをGitHubで支援">
     </a>
 [![Ko-Fi](https://img.shields.io/badge/donate-ko--fi-ed6760?label=donate)](https://ko-fi.com/beangate)
 [![Discord](https://img.shields.io/discord/1286409772383342664?color=%237785cc)](https://discord.gg/yP8Qse6bb8)
-[![GitHub License](https://img.shields.io/github/license/bpwhelan/GameSentenceMiner)](https://github.com/bpwhelan/GameSentenceMiner?tab=GPL-3.0-1-ov-file)
+[![GitHub License](https://img.shields.io/github/license/SomeonesGon/GameSentenceMiner)](https://github.com/SomeonesGon/GameSentenceMiner/blob/main/LICENSE)
 
 [English](../../README.md) | 日本語 | [简体中文](../zh/README.md) | [Español](../es/README.md)
 
@@ -80,7 +87,7 @@ GSMには、即座に辞書検索ができる透明なオーバーレイが含�
 
 ## 🚀 はじめに
 
-1.  **ダウンロード:** [最新リリース](https://github.com/bpwhelan/GameSentenceMiner/releases)を入手してください。
+1.  **ダウンロード:** [最新リリース](https://github.com/SomeonesGon/GameSentenceMiner/releases/latest)を入手してください。元のプロジェクトは[上流のリリース](https://github.com/bpwhelan/GameSentenceMiner/releases/latest)から入手できます。
 2.  **インストール:** [インストールガイド（動画）](https://www.youtube.com/watch?v=sVL9omRbGc4)をご覧ください。
 3.  **必要要件:**
     *   Ankiツール (Yomitan, JLなど)

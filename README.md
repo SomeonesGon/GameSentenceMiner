@@ -1,22 +1,29 @@
 <p align="center">
-    <img src="https://github.com/bpwhelan/GameSentenceMiner/blob/main/assets/gsm.png?raw=true" width="100" height="100" style="border-radius: 20px" alt="gamesentenceminer" />
+    <img src="assets/original.png" width="100" height="100" style="border-radius: 20px" alt="gamesentenceminer" />
 </p>
 
-<h1 align="center">GSM (GameSentenceMiner)</h1>
+<h1 align="center">GSM (GameSentenceMiner) — Linux Mint Fork</h1>
 
 <p align="center">
     <b>Turn your gaming time into language mastery.</b><br>
 </p>
 
+<p align="center">
+    <b>This is a personal fork of GameSentenceMiner, tailored for my own needs on my Linux Mint computer.</b><br>
+    It is not the original project and is not trying to compete with it.<br>
+    For the original project, go to <a href="https://github.com/bpwhelan/GameSentenceMiner">bpwhelan/GameSentenceMiner</a>.<br>
+    Donation links on this page go to the original maintainer, bpwhelan. Please support them on their page.
+</p>
+
 <div align="center">
 
-[![Github All Releases](https://img.shields.io/github/downloads/bpwhelan/GameSentenceMiner/total.svg)](https://github.com/bpwhelan/GameSentenceMiner/releases)
+[![Github All Releases](https://img.shields.io/github/downloads/SomeonesGon/GameSentenceMiner/total.svg)](https://github.com/SomeonesGon/GameSentenceMiner/releases)
 <a href="https://github.com/sponsors/bpwhelan">
-        <img src="https://img.shields.io/static/v1?label=Sponsor&message=%E2%9D%A4&logo=GitHub&color=%23fe8e86" alt="Sponsor on GitHub">
+        <img src="https://img.shields.io/static/v1?label=Sponsor&message=%E2%9D%A4&logo=GitHub&color=%23fe8e86" alt="Sponsor the original maintainer on GitHub">
     </a>
 [![Ko-Fi](https://img.shields.io/badge/donate-ko--fi-ed6760?label=donate)](https://ko-fi.com/beangate)
 [![Discord](https://img.shields.io/discord/1286409772383342664?color=%237785cc)](https://discord.gg/yP8Qse6bb8)
-[![GitHub License](https://img.shields.io/github/license/bpwhelan/GameSentenceMiner)](https://github.com/bpwhelan/GameSentenceMiner?tab=GPL-3.0-1-ov-file)
+[![GitHub License](https://img.shields.io/github/license/SomeonesGon/GameSentenceMiner)](https://github.com/SomeonesGon/GameSentenceMiner/blob/main/LICENSE)
 
 English | [日本語](docs/ja/README.md) | [简体中文](docs/zh/README.md) | [Español](docs/es/README.md)
 
@@ -80,7 +87,7 @@ Track your immersion habits with the stats dashboard.
 
 ## 🚀 Getting Started
 
-1.  **Download:** Get the [latest release](https://github.com/bpwhelan/GameSentenceMiner/releases/latest).
+1.  **Download:** Get the [latest release](https://github.com/SomeonesGon/GameSentenceMiner/releases/latest). For the original project, use the [upstream releases](https://github.com/bpwhelan/GameSentenceMiner/releases/latest).
 2.  **Install:** Watch the [Installation Guide](https://www.youtube.com/watch?v=sVL9omRbGc4).
 3.  **Requirements:**
     *   An Anki tool (Yomitan, JL, etc.)
@@ -122,13 +129,7 @@ This project includes modified versions of the following libraries, I got tired 
     - GSM: https://github.com/bpwhelan/GameSentenceMiner/tree/main/GameSentenceMiner/mecab
     - Original: [Ajatt-Tools/mecab_controller](https://github.com/Ajatt-Tools/mecab_controller)  
 
-## Star History
-
-<a href="https://github.com/bpwhelan/GameSentenceMiner/stargazers">
-  <img alt="Star History Chart" src="assets/star-history.svg" />
-</a>
-
 ## Sponsors
 
-| <img src="https://signpath.org/assets/favicon.png" width="25" height="25" align="center"> | Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). |
+| <img src="https://signpath.org/assets/favicon.png" width="25" height="25" align="center"> | The upstream project's code signing is provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). |
 | :--- | :--- |

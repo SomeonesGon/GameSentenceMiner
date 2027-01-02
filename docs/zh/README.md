@@ -1,22 +1,29 @@
 <p align="center">
-    <img src="https://github.com/bpwhelan/GameSentenceMiner/blob/main/assets/gsm.png?raw=true" width="100" height="100" style="border-radius: 20px" alt="gamesentenceminer" />
+    <img src="../../assets/original.png" width="100" height="100" style="border-radius: 20px" alt="gamesentenceminer" />
 </p>
 
-<h1 align="center">GSM (GameSentenceMiner)</h1>
+<h1 align="center">GSM (GameSentenceMiner) — Linux Mint 个人分支</h1>
 
 <p align="center">
     <b>让游戏时间助你掌握语言。</b><br>
 </p>
 
+<p align="center">
+    <b>这是 GameSentenceMiner 的个人分支，针对我在 Linux Mint 电脑上的需求定制。</b><br>
+    它不是原项目，也不是为了与原项目竞争。<br>
+    原项目请见 <a href="https://github.com/bpwhelan/GameSentenceMiner">bpwhelan/GameSentenceMiner</a>。<br>
+    本页面的捐赠链接都指向原维护者（bpwhelan）的页面。请在那里支持原维护者。
+</p>
+
 <div align="center">
 
-[![Github All Releases](https://img.shields.io/github/downloads/bpwhelan/GameSentenceMiner/total.svg)](https://github.com/bpwhelan/GameSentenceMiner/releases)
+[![Github All Releases](https://img.shields.io/github/downloads/SomeonesGon/GameSentenceMiner/total.svg)](https://github.com/SomeonesGon/GameSentenceMiner/releases)
 <a href="https://github.com/sponsors/bpwhelan">
-        <img src="https://img.shields.io/static/v1?label=Sponsor&message=%E2%9D%A4&logo=GitHub&color=%23fe8e86" alt="Sponsor on GitHub">
+        <img src="https://img.shields.io/static/v1?label=Sponsor&message=%E2%9D%A4&logo=GitHub&color=%23fe8e86" alt="在 GitHub 上支持原维护者">
     </a>
 [![Ko-Fi](https://img.shields.io/badge/donate-ko--fi-ed6760?label=donate)](https://ko-fi.com/beangate)
 [![Discord](https://img.shields.io/discord/1286409772383342664?color=%237785cc)](https://discord.gg/yP8Qse6bb8)
-[![GitHub License](https://img.shields.io/github/license/bpwhelan/GameSentenceMiner)](https://github.com/bpwhelan/GameSentenceMiner?tab=GPL-3.0-1-ov-file)
+[![GitHub License](https://img.shields.io/github/license/SomeonesGon/GameSentenceMiner)](https://github.com/SomeonesGon/GameSentenceMiner/blob/main/LICENSE)
 
 [English](../../README.md) | [日本語](../ja/README.md) | 简体中文  | [Español](../es/README.md)
 
@@ -80,7 +87,7 @@ GSM 包含一个透明覆盖层，可实现即时词典查询。
 
 ## 🚀 入门指南
 
-1.  **下载：** 获取 [最新版本](https://github.com/bpwhelan/GameSentenceMiner/releases)。
+1.  **下载：** 获取 [最新版本](https://github.com/SomeonesGon/GameSentenceMiner/releases/latest)。原项目请使用[上游版本](https://github.com/bpwhelan/GameSentenceMiner/releases/latest)。
 2.  **安装：** 观看 [安装指南](https://www.youtube.com/watch?v=sVL9omRbGc4)。
 3.  **系统要求：**
     *   一个 Anki 工具 (Yomitan, JL 等)
