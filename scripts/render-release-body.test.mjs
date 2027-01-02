@@ -43,6 +43,19 @@ test("renderPrereleaseBody warns users away from prereleases", () => {
   );
 });
 
+test("renderStableReleaseBody can limit downloads to selected platforms", () => {
+  const body = renderStableReleaseBody({
+    repo: "SomeonesGon/GameSentenceMiner",
+    version: "2026.11.7",
+    platforms: ["linux"],
+  });
+
+  assert.match(body, /## Downloads/);
+  assert.match(body, /\| Linux \| \[GameSentenceMiner-2026\.11\.7\.AppImage\]/);
+  assert.doesNotMatch(body, /Windows/);
+  assert.doesNotMatch(body, /macOS/);
+});
+
 test("renderStableReleaseBody appends bundled changelog with release image URLs", () => {
   const body = renderStableReleaseBody({
     repo: "bpwhelan/GameSentenceMiner",

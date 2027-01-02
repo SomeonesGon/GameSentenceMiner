@@ -21,6 +21,12 @@ function parseArgs(argv) {
     } else if (arg === "--repo") {
       args.repo = argv[i + 1] ?? args.repo;
       i += 1;
+    } else if (arg === "--platforms") {
+      args.platforms = (argv[i + 1] ?? "")
+        .split(",")
+        .map((platform) => platform.trim().toLowerCase())
+        .filter(Boolean);
+      i += 1;
     } else if (arg === "--help" || arg === "-h") {
       args.help = true;
     } else {
@@ -41,19 +47,40 @@ function buildDownloadUrl(repo, version, fileName) {
   return `https://github.com/${repo}/releases/download/v${version}/${fileName}`;
 }
 
-function renderDownloadTable({ repo, version }) {
+const ALL_PLATFORMS = ["windows", "windows-unpacked", "linux", "mac"];
+
+function normalizePlatforms(platforms) {
+  if (!platforms || platforms.length === 0) {
+    return ALL_PLATFORMS;
+  }
+  for (const platform of platforms) {
+    if (!ALL_PLATFORMS.includes(platform)) {
+      throw new Error(`Unsupported platform: ${platform}`);
+    }
+  }
+  return platforms;
+}
+
+function renderDownloadTable({ repo, version, platforms }) {
   const windowsFile = `GameSentenceMiner-Setup-${version}.exe`;
   const windowsUnpackedFile = `GameSentenceMiner-${version}-win-unpacked.zip`;
   const linuxFile = `GameSentenceMiner-${version}.AppImage`;
   const macFile = `GameSentenceMiner-${version}-arm64.dmg`;
+  const selected = normalizePlatforms(platforms);
+
+  const rows = {
+    windows: `| Windows | [${windowsFile}](${buildDownloadUrl(repo, version, windowsFile)}) |`,
+    "windows-unpacked": `| Windows (unpacked) | [${windowsUnpackedFile}](${buildDownloadUrl(repo, version, windowsUnpackedFile)}) |`,
+    linux: `| Linux | [${linuxFile}](${buildDownloadUrl(repo, version, linuxFile)}) |`,
+    mac: `| macOS (Apple Silicon) | [${macFile}](${buildDownloadUrl(repo, version, macFile)}) |`,
+  };
 
   return [
     "| OS | Download |",
     "| --- | --- |",
-    `| Windows | [${windowsFile}](${buildDownloadUrl(repo, version, windowsFile)}) |`,
-    `| Windows (unpacked) | [${windowsUnpackedFile}](${buildDownloadUrl(repo, version, windowsUnpackedFile)}) |`,
-    `| Linux | [${linuxFile}](${buildDownloadUrl(repo, version, linuxFile)}) |`,
-    `| macOS (Apple Silicon) | [${macFile}](${buildDownloadUrl(repo, version, macFile)}) |`,
+    ...ALL_PLATFORMS.filter((platform) => selected.includes(platform)).map(
+      (platform) => rows[platform]
+    ),
   ];
 }
 
@@ -117,20 +144,25 @@ function renderBundledChangelogSection(repo, version) {
   return ["", "## What's Changed", "", rewriteChangelogImagesForRelease(body, repo, version)];
 }
 
-export function renderStableReleaseBody({ repo = DEFAULT_REPO, version }) {
+export function renderStableReleaseBody({ repo = DEFAULT_REPO, version, platforms }) {
   ensureVersion(version);
+  const selected = normalizePlatforms(platforms);
 
   return [
     "## Downloads",
     "",
-    ...renderDownloadTable({ repo, version }),
-    "",
-    "Intel Mac builds are no longer provided. If you need GSM on Intel Mac, run it from source.",
+    ...renderDownloadTable({ repo, version, platforms: selected }),
+    ...(selected.includes("mac")
+      ? [
+          "",
+          "Intel Mac builds are no longer provided. If you need GSM on Intel Mac, run it from source.",
+        ]
+      : []),
     ...renderBundledChangelogSection(repo, version),
   ].join("\n");
 }
 
-export function renderPrereleaseBody({ repo = DEFAULT_REPO, version }) {
+export function renderPrereleaseBody({ repo = DEFAULT_REPO, version, platforms }) {
   if (!version) {
     return [
       "> **Development prerelease**",
@@ -148,14 +180,14 @@ export function renderPrereleaseBody({ repo = DEFAULT_REPO, version }) {
     "",
     "## Downloads",
     "",
-    ...renderDownloadTable({ repo, version }),
+    ...renderDownloadTable({ repo, version, platforms }),
     ...renderBundledChangelogSection(repo, version),
   ].join("\n");
 }
 
 function printHelp() {
   console.log(
-    "Usage: node scripts/render-release-body.mjs --mode <stable|prerelease> --version <version> [--repo owner/name]"
+    "Usage: node scripts/render-release-body.mjs --mode <stable|prerelease> --version <version> [--repo owner/name] [--platforms windows,windows-unpacked,linux,mac]"
   );
 }
 

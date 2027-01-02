@@ -144,15 +144,24 @@ jobs:
           fi
           echo "RELEASE_SHA=$(git rev-parse HEAD)" >> $GITHUB_OUTPUT
 
+      - name: Render release body
+        id: release_body
+        run: |
+          {
+            echo "release_body<<EOF"
+            node scripts/render-release-body.mjs --mode stable --version "${{ steps.version_check.outputs.PACKAGE_VERSION }}" --repo "${{ github.repository }}" --platforms linux
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Publish Linux release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version_check.outputs.PACKAGE_VERSION }}
           target_commitish: ${{ steps.commit_version.outputs.RELEASE_SHA }}
           name: Release v${{ steps.version_check.outputs.PACKAGE_VERSION }}
+          body: ${{ steps.release_body.outputs.release_body }}
           draft: false
           prerelease: false
-          generate_release_notes: true
           fail_on_unmatched_files: true
           overwrite_files: true
           files: |
